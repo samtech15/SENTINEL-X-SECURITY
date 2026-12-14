@@ -4,8 +4,14 @@ import path from 'path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  base: './',
   plugins: [react(), tailwindcss()],
   publicDir: 'public',
+  define: {
+    'import.meta.env.VITE_EXTENSION_API_URL': JSON.stringify(
+      process.env.APP_URL || 'https://ais-dev-6expr4bun3cbzo42ml7yjv-349216314581.europe-west2.run.app'
+    ),
+  },
   build: {
     outDir: 'dist-extension',
     emptyOutDir: true,

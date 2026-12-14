@@ -1,13 +1,76 @@
 import { inspectDownloadItem } from '../downloads/downloadGuard';
-import { correlateThreatIntelligence } from '../intelligence/correlationEngine';
-import { buildPrivacySiteReport } from '../privacy/privacyShield';
+import { correlateThreatIntelligence, type ExternalProviderHit } from '../intelligence/correlationEngine';
+import { DISCONNECT_TRACKER_RULES, buildPrivacySiteReport } from '../privacy/privacyShield';
 import { extractDomainParts } from '../scanners/urlIntelligence';
+import { buildNotification, buildSocEventFromScan, createAuditEntry } from '../security/socManager';
+import { apiScanUrl } from '../services/apiClient';
+import { getAllRecords, putRecord } from '../storage/indexedDb';
 import { loadSettings } from '../storage/settingsStore';
-import type { SecurityScanResult, WebsiteSignals } from '../types/security';
+import type {
+  DownloadInspectionRecord,
+  PrivacySiteReport,
+  SecurityScanResult,
+  SocSecurityEvent,
+  WebsiteSignals,
+} from '../types/security';
 
 const CONTEXT_MENU_SCAN_LINK = 'sentinelx-scan-link';
 const CONTEXT_MENU_SCAN_PAGE = 'sentinelx-scan-page';
 const TAB_SCAN_CACHE_KEY = 'sentinelx_tab_scans';
+const PRIVACY_CACHE_KEY = 'sentinelx_privacy';
+const DOWNLOAD_CACHE_KEY = 'sentinelx_downloads';
+const TRACKER_RULE_BASE_ID = 1001;
+
+// Deduplicate live backend scans per URL across rapid tab events (3 minute TTL)
+const recentBackendScanByUrl = new Map<string, { scan: SecurityScanResult; ts: number }>();
+// Track inspected download IDs so onChanged updates instead of duplicating
+const inspectedDownloads = new Map<number, string>();
+
+async function syncDeclarativeTrackerRules(): Promise<void> {
+  if (!chrome.declarativeNetRequest?.updateDynamicRules) return;
+  try {
+    const settings = await loadSettings();
+    const existing = await chrome.declarativeNetRequest.getDynamicRules();
+    const removeRuleIds = existing.map((r) => r.id);
+
+    if (!settings.trackerProtection) {
+      if (removeRuleIds.length > 0) {
+        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+      }
+      return;
+    }
+
+    const excludedDomains = settings.trackerExceptions
+      .map((d) => d.trim().toLowerCase().replace(/^www\./, ''))
+      .filter(Boolean);
+
+    const addRules: chrome.declarativeNetRequest.Rule[] = DISCONNECT_TRACKER_RULES.map((rule, idx) => ({
+      id: TRACKER_RULE_BASE_ID + idx,
+      priority: 1,
+      action: { type: chrome.declarativeNetRequest.RuleActionType.BLOCK },
+      condition: {
+        urlFilter: `||${rule.domain}^`,
+        domainType: chrome.declarativeNetRequest.DomainType.THIRD_PARTY,
+        resourceTypes: [
+          chrome.declarativeNetRequest.ResourceType.SCRIPT,
+          chrome.declarativeNetRequest.ResourceType.IMAGE,
+          chrome.declarativeNetRequest.ResourceType.XMLHTTPREQUEST,
+          chrome.declarativeNetRequest.ResourceType.SUB_FRAME,
+          chrome.declarativeNetRequest.ResourceType.PING,
+          chrome.declarativeNetRequest.ResourceType.OTHER,
+        ],
+        ...(excludedDomains.length > 0 ? { excludedInitiatorDomains: excludedDomains } : {}),
+      },
+    }));
+
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds,
+      addRules,
+    });
+  } catch {
+    // Ignore if declarativeNetRequest API is unavailable in constrained environment
+  }
+}
 
 async function saveTabScan(tabId: number, result: SecurityScanResult): Promise<void> {
   const existing = (await chrome.storage.local.get(TAB_SCAN_CACHE_KEY))[TAB_SCAN_CACHE_KEY] as
@@ -15,6 +78,50 @@ async function saveTabScan(tabId: number, result: SecurityScanResult): Promise<v
     | undefined;
   const updated = { ...(existing ?? {}), [String(tabId)]: result };
   await chrome.storage.local.set({ [TAB_SCAN_CACHE_KEY]: updated });
+  await putRecord('scan_history', result as unknown as Record<string, unknown>);
+}
+
+async function recordSocAndAlerts(scan: SecurityScanResult, notifyEnabled: boolean, notifyCriticalOnly: boolean): Promise<void> {
+  const existingEvents = await getAllRecords<SocSecurityEvent>('soc_events');
+  const socEvent = buildSocEventFromScan(scan, existingEvents);
+  if (socEvent) {
+    await putRecord('soc_events', socEvent as unknown as Record<string, unknown>);
+  }
+
+  const audit = createAuditEntry({
+    action: 'SCAN_COMPLETED',
+    summary: `Extension inspected ${scan.domain}: ${scan.riskLevel} (Index ${scan.riskScore}/100)`,
+    target: scan.normalizedUrl,
+  });
+  await putRecord('audit_trail', audit as unknown as Record<string, unknown>);
+
+  const shouldNotify =
+    notifyEnabled &&
+    (scan.riskLevel === 'CRITICAL_RISK' ||
+      scan.riskLevel === 'HIGH_RISK' ||
+      (!notifyCriticalOnly && scan.riskLevel === 'MEDIUM_RISK'));
+
+  if (shouldNotify) {
+    const notif = buildNotification({
+      category:
+        scan.riskLevel === 'CRITICAL_RISK'
+          ? 'Critical Threat'
+          : scan.riskLevel === 'HIGH_RISK'
+            ? 'High Risk'
+            : 'Suspicious Website',
+      severity: scan.riskLevel,
+      title: `SENTINEL X: ${scan.domain}`,
+      message: scan.recommendedAction,
+      target: scan.normalizedUrl,
+    });
+    await putRecord('notifications', notif as unknown as Record<string, unknown>);
+    chrome.notifications.create(`sx-tab-${scan.domain}-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon-128.png',
+      title: `SENTINEL X: ${scan.riskLevel.replace('_', ' ')}`,
+      message: `${scan.domain} — ${scan.recommendedAction}`,
+    });
+  }
 }
 
 function badgeForRisk(level: SecurityScanResult['riskLevel']): { text: string; color: string } {
@@ -28,48 +135,149 @@ function badgeForRisk(level: SecurityScanResult['riskLevel']): { text: string; c
     case 'LOW_RISK':
       return { text: 'LOW', color: '#20CFFF' };
     default:
-      return { text: '', color: '#23D69A' };
+      return { text: 'OK', color: '#23D69A' };
   }
 }
 
-async function evaluateTabUrl(tabId: number, url: string, signals?: WebsiteSignals): Promise<SecurityScanResult | null> {
+function toExternalProviderHits(remoteScan: SecurityScanResult): ExternalProviderHit[] {
+  return remoteScan.providerSummaries.map((summary) => ({
+    provider: summary.provider,
+    name: summary.name,
+    status: summary.status,
+    verdict: summary.verdict,
+    checkedAt: summary.checkedAt,
+    evidence: remoteScan.evidence.filter((ev) => ev.source === summary.provider),
+  }));
+}
+
+async function evaluateTabUrl(
+  tabId: number,
+  url: string,
+  signals?: WebsiteSignals,
+  forceDeepRemote = false
+): Promise<SecurityScanResult | null> {
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     return null;
   }
   const settings = await loadSettings();
-  if (!settings.realTimeProtection) return null;
+  if (!settings.realTimeProtection && !forceDeepRemote) return null;
+
+  let externalProviders: ExternalProviderHit[] = [];
+  const shouldQueryRemote =
+    (settings.externalThreatLookupsConsent || forceDeepRemote) && settings.phishingDetection;
+
+  if (shouldQueryRemote) {
+    const cachedRemote = recentBackendScanByUrl.get(url);
+    if (!forceDeepRemote && cachedRemote && Date.now() - cachedRemote.ts < 3 * 60 * 1000) {
+      externalProviders = toExternalProviderHits(cachedRemote.scan);
+    } else {
+      try {
+        const remoteScan = await apiScanUrl({
+          url,
+          sensitivity: settings.scanSensitivity,
+          whitelist: settings.whitelist,
+          blacklist: settings.blacklist,
+          enabledProviders: settings.enabledProviders,
+          consentGranted: settings.externalThreatLookupsConsent || forceDeepRemote,
+          inspectWebsite: false,
+        });
+        recentBackendScanByUrl.set(url, { scan: remoteScan, ts: Date.now() });
+        externalProviders = toExternalProviderHits(remoteScan);
+      } catch {
+        // Backend offline or unreachable — local correlation continues cleanly without faking results
+      }
+    }
+  }
 
   const scan = correlateThreatIntelligence({
     targetUrl: url,
     sensitivity: settings.scanSensitivity,
     whitelist: settings.whitelist,
     blacklist: settings.blacklist,
-    externalProviders: [],
+    externalProviders,
     websiteSignals: signals,
   });
 
   await saveTabScan(tabId, scan);
+  await recordSocAndAlerts(scan, settings.notificationsEnabled, settings.notifyCriticalOnly);
 
   const badge = badgeForRisk(scan.riskLevel);
-  await chrome.action.setBadgeText({ tabId, text: badge.text });
-  await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
-
-  if (
-    settings.notificationsEnabled &&
-    (scan.riskLevel === 'CRITICAL_RISK' || scan.riskLevel === 'HIGH_RISK')
-  ) {
-    chrome.notifications.create(`sx-tab-${tabId}-${Date.now()}`, {
-      type: 'basic',
-      iconUrl: 'icons/icon-128.png',
-      title: `SENTINEL X: ${scan.riskLevel.replace('_', ' ')}`,
-      message: `${scan.domain} — ${scan.recommendedAction}`,
-    });
+  try {
+    await chrome.action.setBadgeText({ tabId, text: badge.text });
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
+  } catch {
+    // Tab may have closed mid-scan
   }
 
   return scan;
 }
 
+async function handleDownloadInspection(item: chrome.downloads.DownloadItem): Promise<void> {
+  const settings = await loadSettings();
+  if (!settings.downloadProtection) return;
+
+  const resolvedFilename = item.filename || item.url;
+  if (!resolvedFilename) return;
+
+  const existingId = inspectedDownloads.get(item.id);
+  const record: DownloadInspectionRecord = await inspectDownloadItem({
+    filename: resolvedFilename,
+    url: item.finalUrl || item.url,
+    mimeType: item.mime || 'application/octet-stream',
+    sizeBytes: item.totalBytes > 0 ? item.totalBytes : Math.max(0, item.bytesReceived || 0),
+  });
+  if (existingId) {
+    record.id = existingId;
+  } else {
+    inspectedDownloads.set(item.id, record.id);
+  }
+
+  const existingList = ((await chrome.storage.local.get(DOWNLOAD_CACHE_KEY))[DOWNLOAD_CACHE_KEY] ??
+    []) as DownloadInspectionRecord[];
+  const merged = [record, ...existingList.filter((d) => d.id !== record.id)].slice(0, 50);
+  await chrome.storage.local.set({ [DOWNLOAD_CACHE_KEY]: merged });
+  await putRecord('download_history', record as unknown as Record<string, unknown>);
+
+  if (
+    settings.notificationsEnabled &&
+    !existingId &&
+    (record.riskyExtension || record.doubleExtensionDetected)
+  ) {
+    const notif = buildNotification({
+      category: 'Download Warning',
+      severity: record.riskLevel,
+      title: `Suspicious download: ${record.filename}`,
+      message: record.indicators[0] ?? record.recommendedAction,
+      target: record.url,
+    });
+    await putRecord('notifications', notif as unknown as Record<string, unknown>);
+    chrome.notifications.create(`sx-dl-${item.id}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon-128.png',
+      title: 'SENTINEL X Download Warning',
+      message: `${record.filename}: ${record.indicators[0] ?? record.recommendedAction}`,
+    });
+  }
+}
+
+async function countThirdPartyCookiesForDomain(siteDomain: string, pageUrl: string): Promise<number | null> {
+  try {
+    if (!chrome.cookies?.getAll || !chrome.permissions?.contains) return null;
+    const granted = await chrome.permissions.contains({ permissions: ['cookies'] });
+    if (!granted) return null;
+    const cookies = await chrome.cookies.getAll({ url: pageUrl });
+    const thirdParty = cookies.filter((c) => {
+      const cDom = c.domain.replace(/^\./, '').toLowerCase();
+      return cDom !== siteDomain && !cDom.endsWith(`.${siteDomain}`);
+    });
+    return thirdParty.length;
+  } catch {
+    return null;
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
+  void syncDeclarativeTrackerRules();
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: CONTEXT_MENU_SCAN_LINK,
@@ -84,20 +292,51 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+chrome.runtime.onStartup.addListener(() => {
+  void syncDeclarativeTrackerRules();
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes.sentinel_x_settings_v1) {
+    void syncDeclarativeTrackerRules();
+  }
+});
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const target = info.menuItemId === CONTEXT_MENU_SCAN_LINK ? info.linkUrl : info.pageUrl;
   if (!target) return;
   const settings = await loadSettings();
+
+  let externalProviders: ExternalProviderHit[] = [];
+  if (settings.externalThreatLookupsConsent) {
+    try {
+      const remote = await apiScanUrl({
+        url: target,
+        sensitivity: settings.scanSensitivity,
+        whitelist: settings.whitelist,
+        blacklist: settings.blacklist,
+        enabledProviders: settings.enabledProviders,
+        consentGranted: true,
+        inspectWebsite: false,
+      });
+      externalProviders = toExternalProviderHits(remote);
+    } catch {
+      // Fallback safely to local correlation
+    }
+  }
+
   const scan = correlateThreatIntelligence({
     targetUrl: target,
     sensitivity: settings.scanSensitivity,
     whitelist: settings.whitelist,
     blacklist: settings.blacklist,
-    externalProviders: [],
+    externalProviders,
   });
   if (tab?.id !== undefined) {
     await saveTabScan(tab.id, scan);
   }
+  await recordSocAndAlerts(scan, settings.notificationsEnabled, settings.notifyCriticalOnly);
+
   chrome.notifications.create(`sx-ctx-${Date.now()}`, {
     type: 'basic',
     iconUrl: 'icons/icon-128.png',
@@ -112,33 +351,67 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 
-chrome.downloads.onCreated.addListener(async (item) => {
-  const settings = await loadSettings();
-  if (!settings.downloadProtection) return;
-
-  const record = await inspectDownloadItem({
-    filename: item.filename || item.url,
-    url: item.finalUrl || item.url,
-    mimeType: item.mime || 'application/octet-stream',
-    sizeBytes: item.totalBytes > 0 ? item.totalBytes : 0,
-  });
-
-  const existing = (await chrome.storage.local.get('sentinelx_downloads')).sentinelx_downloads as
-    | unknown[]
-    | undefined;
-  await chrome.storage.local.set({
-    sentinelx_downloads: [record, ...(existing ?? []).slice(0, 49)],
-  });
-
-  if (settings.notificationsEnabled && (record.riskyExtension || record.doubleExtensionDetected)) {
-    chrome.notifications.create(`sx-dl-${item.id}`, {
-      type: 'basic',
-      iconUrl: 'icons/icon-128.png',
-      title: 'SENTINEL X Download Warning',
-      message: `${record.filename}: ${record.indicators[0] ?? record.recommendedAction}`,
-    });
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  try {
+    const existing = (await chrome.storage.local.get(TAB_SCAN_CACHE_KEY))[TAB_SCAN_CACHE_KEY] as
+      | Record<string, SecurityScanResult>
+      | undefined;
+    if (existing && existing[String(tabId)]) {
+      const copy = { ...existing };
+      delete copy[String(tabId)];
+      await chrome.storage.local.set({ [TAB_SCAN_CACHE_KEY]: copy });
+    }
+  } catch {
+    // Ignore storage cleanup error
   }
 });
+
+chrome.downloads.onCreated.addListener((item) => {
+  void handleDownloadInspection(item);
+});
+
+chrome.downloads.onChanged.addListener(async (delta) => {
+  if (!delta.filename?.current && delta.state?.current !== 'complete') return;
+  try {
+    const matches = await chrome.downloads.search({ id: delta.id });
+    if (matches[0]) {
+      await handleDownloadInspection(matches[0]);
+    }
+  } catch {
+    // Ignore search errors
+  }
+});
+
+async function persistPrivacyForTab(
+  tabUrl: string,
+  thirdPartyHosts: string[]
+): Promise<PrivacySiteReport | null> {
+  try {
+    const settings = await loadSettings();
+    const host = new URL(tabUrl).hostname;
+    const siteDomain = extractDomainParts(host).domain || host;
+    const cookieCount = await countThirdPartyCookiesForDomain(siteDomain, tabUrl);
+
+    const privacyReport = buildPrivacySiteReport({
+      siteDomain,
+      thirdPartyHosts,
+      trackerExceptions: settings.trackerExceptions,
+      trackerProtectionEnabled: settings.trackerProtection,
+      thirdPartyCookiesCount: cookieCount,
+    });
+
+    const prevPrivacy = (await chrome.storage.local.get(PRIVACY_CACHE_KEY))[PRIVACY_CACHE_KEY] as
+      | Record<string, PrivacySiteReport>
+      | undefined;
+    await chrome.storage.local.set({
+      [PRIVACY_CACHE_KEY]: { ...(prevPrivacy ?? {}), [siteDomain]: privacyReport },
+    });
+    await putRecord('privacy_reports', privacyReport as unknown as Record<string, unknown>);
+    return privacyReport;
+  } catch {
+    return null;
+  }
+}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'PAGE_SIGNALS' && sender.tab?.id !== undefined && sender.tab.url) {
@@ -150,29 +423,46 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabUrl = sender.tab.url;
 
     (async () => {
-      const settings = await loadSettings();
-      const scan = await evaluateTabUrl(tabId, tabUrl, signals);
-
-      const host = new URL(tabUrl).hostname;
-      const siteDomain = extractDomainParts(host).domain || host;
-      const privacyReport = buildPrivacySiteReport({
-        siteDomain,
-        thirdPartyHosts: thirdPartyHosts ?? [],
-        trackerExceptions: settings.trackerExceptions,
-        trackerProtectionEnabled: settings.trackerProtection,
-        thirdPartyCookiesCount: null,
-      });
-
-      const prevPrivacy = (await chrome.storage.local.get('sentinelx_privacy')).sentinelx_privacy as
-        | Record<string, unknown>
-        | undefined;
-      await chrome.storage.local.set({
-        sentinelx_privacy: { ...(prevPrivacy ?? {}), [siteDomain]: privacyReport },
-      });
-
-      sendResponse({ ok: true, scan });
+      const scan = await evaluateTabUrl(tabId, tabUrl, signals, false);
+      const privacyReport = await persistPrivacyForTab(tabUrl, thirdPartyHosts ?? []);
+      sendResponse({ ok: true, scan, privacyReport });
     })();
     return true;
   }
+
+  if (message?.type === 'SCAN_TAB_NOW') {
+    const { tabId, url, deepRemote } = message as {
+      tabId: number;
+      url: string;
+      deepRemote?: boolean;
+    };
+    (async () => {
+      let signals: WebsiteSignals | undefined;
+      let thirdPartyHosts: string[] = [];
+      try {
+        const livePage = (await chrome.tabs.sendMessage(tabId, {
+          type: 'REQUEST_PAGE_SIGNALS',
+        })) as { signals?: WebsiteSignals; thirdPartyHosts?: string[] } | undefined;
+        signals = livePage?.signals;
+        thirdPartyHosts = livePage?.thirdPartyHosts ?? [];
+      } catch {
+        // Page might not allow content script injection (e.g. chrome:// or Web Store)
+      }
+      const scan = await evaluateTabUrl(tabId, url, signals, Boolean(deepRemote));
+      const privacyReport =
+        thirdPartyHosts.length > 0 ? await persistPrivacyForTab(url, thirdPartyHosts) : null;
+      sendResponse({ ok: Boolean(scan), scan, privacyReport });
+    })();
+    return true;
+  }
+
+  if (message?.type === 'SYNC_TRACKER_RULES') {
+    (async () => {
+      await syncDeclarativeTrackerRules();
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
   return false;
 });

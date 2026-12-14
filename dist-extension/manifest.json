@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SENTINEL X SECURITY",
   "short_name": "SENTINEL X",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Advanced Cybersecurity, Web Protection, Privacy Intelligence & Threat Detection by SamAbdennourTECH. Detect. Analyze. Protect.",
   "author": "SamAbdennourTECH",
   "icons": {
@@ -38,7 +38,12 @@
     "downloads",
     "contextMenus",
     "notifications",
-    "activeTab"
+    "activeTab",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "optional_permissions": [
     "cookies"

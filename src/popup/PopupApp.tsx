@@ -1,15 +1,48 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, Search, ShieldCheck } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  Download,
+  ExternalLink,
+  EyeOff,
+  FileSearch,
+  Lock,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Unlock,
+} from 'lucide-react';
 import { RiskIndicator } from '../components/RiskIndicator';
 import { SentinelLogo } from '../components/SentinelLogo';
 import { correlateThreatIntelligence } from '../intelligence/correlationEngine';
+import { TRANSLATIONS } from '../locales/translations';
+import { extractDomainParts } from '../scanners/urlIntelligence';
+import { apiScanUrl } from '../services/apiClient';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../storage/settingsStore';
-import type { SecurityScanResult, SentinelSettings } from '../types/security';
+import type {
+  DownloadInspectionRecord,
+  PrivacySiteReport,
+  SecurityScanResult,
+  SentinelSettings,
+} from '../types/security';
 
 export const PopupApp: React.FC = () => {
   const [settings, setSettings] = useState<SentinelSettings>(DEFAULT_SETTINGS);
+  const [activeTabId, setActiveTabId] = useState<number | undefined>(undefined);
   const [activeUrl, setActiveUrl] = useState('');
   const [scanResult, setScanResult] = useState<SecurityScanResult | null>(null);
+  const [privacyReport, setPrivacyReport] = useState<PrivacySiteReport | null>(null);
+  const [latestDownload, setLatestDownload] = useState<DownloadInspectionRecord | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+
+  const t = TRANSLATIONS[settings.language];
+  const isAr = settings.language === 'ar';
+
+  useEffect(() => {
+    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
+    document.documentElement.lang = settings.language;
+  }, [isAr, settings.language]);
 
   useEffect(() => {
     (async () => {
@@ -19,16 +52,41 @@ export const PopupApp: React.FC = () => {
       if (typeof chrome !== 'undefined' && chrome.tabs?.query) {
         chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
           const tab = tabs[0];
-          if (tab?.url) {
-            setActiveUrl(tab.url);
-            const cache = (await chrome.storage.local.get('sentinelx_tab_scans')).sentinelx_tab_scans as
-              | Record<string, SecurityScanResult>
-              | undefined;
-            if (tab.id !== undefined && cache?.[String(tab.id)]) {
-              setScanResult(cache[String(tab.id)]);
-            } else if (tab.url.startsWith('http://') || tab.url.startsWith('https://')) {
+          const tabUrl = tab?.url || '';
+          setActiveTabId(tab?.id);
+          if (tabUrl) setActiveUrl(tabUrl);
+
+          const stored = await chrome.storage.local.get([
+            'sentinelx_tab_scans',
+            'sentinelx_privacy',
+            'sentinelx_downloads',
+          ]);
+
+          const tabScans = stored.sentinelx_tab_scans as Record<string, SecurityScanResult> | undefined;
+          const privMap = stored.sentinelx_privacy as Record<string, PrivacySiteReport> | undefined;
+          const dls = stored.sentinelx_downloads as DownloadInspectionRecord[] | undefined;
+
+          if (dls && dls.length > 0) {
+            setLatestDownload(dls[0]);
+          }
+
+          if (tabUrl.startsWith('http://') || tabUrl.startsWith('https://')) {
+            try {
+              const host = new URL(tabUrl).hostname;
+              const siteDomain = extractDomainParts(host).domain || host;
+              if (privMap?.[siteDomain]) {
+                setPrivacyReport(privMap[siteDomain]);
+              }
+            } catch {
+              // ignore
+            }
+
+            if (tab?.id !== undefined && tabScans?.[String(tab.id)]) {
+              setScanResult(tabScans[String(tab.id)]);
+            } else {
+              // Immediate local evaluation while background catches up
               const localScan = correlateThreatIntelligence({
-                targetUrl: tab.url,
+                targetUrl: tabUrl,
                 sensitivity: s.scanSensitivity,
                 whitelist: s.whitelist,
                 blacklist: s.blacklist,
@@ -42,84 +100,275 @@ export const PopupApp: React.FC = () => {
     })();
   }, []);
 
-  const runQuickLocalScan = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeUrl.trim()) return;
-    const res = correlateThreatIntelligence({
-      targetUrl: activeUrl.trim(),
-      sensitivity: settings.scanSensitivity,
-      whitelist: settings.whitelist,
-      blacklist: settings.blacklist,
-      externalProviders: [],
-    });
-    setScanResult(res);
+  const runDeepScan = async (targetUrl: string, deepRemote = true) => {
+    const clean = targetUrl.trim();
+    if (!clean || scanning) return;
+    setScanning(true);
+    setScanError(null);
+
+    try {
+      if (
+        typeof chrome !== 'undefined' &&
+        chrome.runtime?.sendMessage &&
+        activeTabId !== undefined &&
+        clean === activeUrl &&
+        (clean.startsWith('http://') || clean.startsWith('https://'))
+      ) {
+        const response = await new Promise<{
+          ok?: boolean;
+          scan?: SecurityScanResult;
+          privacyReport?: PrivacySiteReport | null;
+        }>((resolve) => {
+          chrome.runtime.sendMessage(
+            { type: 'SCAN_TAB_NOW', tabId: activeTabId, url: clean, deepRemote },
+            (resp) => {
+              if (chrome.runtime.lastError) {
+                resolve({});
+                return;
+              }
+              resolve(resp || {});
+            }
+          );
+        });
+
+        if (response.scan) {
+          setScanResult(response.scan);
+          if (response.privacyReport) setPrivacyReport(response.privacyReport);
+          return;
+        }
+      }
+
+      // Direct API / local fallback for manually entered URLs
+      try {
+        const remote = await apiScanUrl({
+          url: clean,
+          sensitivity: settings.scanSensitivity,
+          whitelist: settings.whitelist,
+          blacklist: settings.blacklist,
+          enabledProviders: settings.enabledProviders,
+          consentGranted: deepRemote || settings.externalThreatLookupsConsent,
+          inspectWebsite: false,
+        });
+        setScanResult(remote);
+      } catch {
+        const local = correlateThreatIntelligence({
+          targetUrl: clean,
+          sensitivity: settings.scanSensitivity,
+          whitelist: settings.whitelist,
+          blacklist: settings.blacklist,
+          externalProviders: [],
+        });
+        setScanResult(local);
+        setScanError(
+          isAr
+            ? 'تعذر الاتصال بالخادم الحي، تم تنفيذ الفحص المحلي بنجاح.'
+            : 'Live backend unreachable — completed full local heuristic inspection.'
+        );
+      }
+    } finally {
+      setScanning(false);
+    }
   };
 
   const toggleProtection = async (key: 'realTimeProtection' | 'downloadProtection' | 'trackerProtection') => {
     const next = { ...settings, [key]: !settings[key] };
     setSettings(next);
     await saveSettings(next);
+    if (key === 'trackerProtection' && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ type: 'SYNC_TRACKER_RULES' }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
   };
 
+  const toggleSiteTrackerException = async () => {
+    if (!privacyReport) return;
+    const dom = privacyReport.siteDomain;
+    const exists = settings.trackerExceptions.includes(dom);
+    const nextExceptions = exists
+      ? settings.trackerExceptions.filter((d) => d !== dom)
+      : [...settings.trackerExceptions, dom];
+    const next = { ...settings, trackerExceptions: nextExceptions };
+    setSettings(next);
+    await saveSettings(next);
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ type: 'SYNC_TRACKER_RULES' }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
+  };
+
+  const openDashboard = (hash?: string) => {
+    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+      const base = chrome.runtime.getURL('index.html');
+      chrome.tabs.create({ url: hash ? `${base}${hash}` : base });
+    }
+  };
+
+  const isHttps = activeUrl.startsWith('https://');
+  const siteExceptionActive = privacyReport
+    ? settings.trackerExceptions.includes(privacyReport.siteDomain)
+    : false;
+
   return (
-    <div className="w-[380px] bg-[#080E18] text-[#F2F6FC] p-4 space-y-4">
+    <div className="w-[400px] bg-[#080E18] text-[#F2F6FC] p-4 space-y-3.5 text-xs">
+      {/* Header */}
       <div className="flex items-center justify-between pb-3 border-b border-[#8CA1BC]/15">
-        <div className="flex items-center gap-2.5">
-          <SentinelLogo variant="dark" size={28} />
-          <div>
-            <div className="font-display text-sm font-bold">SENTINEL X</div>
-            <div className="text-[10px] text-[#D4AF37]">DETECT. ANALYZE. PROTECT.</div>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <SentinelLogo variant="dark" size={28} className="shrink-0" />
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold truncate">{t.brandName}</div>
+            <div className="text-[10px] text-[#D4AF37] font-semibold truncate">{t.tagline}</div>
           </div>
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-              chrome.tabs.create({ url: chrome.runtime.getURL('index.html') });
-            }
-          }}
-          className="px-2.5 py-1.5 rounded bg-[#101B2B] border border-[#8CA1BC]/25 text-[11px] inline-flex items-center gap-1 hover:border-[#20CFFF]"
+          onClick={() => openDashboard()}
+          className="px-2.5 py-1.5 rounded-lg bg-[#101B2B] border border-[#8CA1BC]/25 text-[11px] font-medium inline-flex items-center gap-1 hover:border-[#20CFFF] shrink-0"
         >
-          <span>Dashboard</span>
+          <span>{isAr ? 'لوحة التحكم' : 'Dashboard'}</span>
           <ExternalLink className="w-3 h-3 text-[#20CFFF]" />
         </button>
       </div>
 
-      <form onSubmit={runQuickLocalScan} className="flex gap-2">
+      {/* URL Input & Deep Scan Action */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void runDeepScan(activeUrl, true);
+        }}
+        className="flex gap-2"
+      >
         <input
           type="text"
           value={activeUrl}
           onChange={(e) => setActiveUrl(e.target.value)}
           placeholder="https://url-to-inspect.tld"
-          className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded bg-[#101B2B] border border-[#8CA1BC]/25 text-[#F2F6FC]"
+          dir="ltr"
+          className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-lg bg-[#101B2B] border border-[#8CA1BC]/25 text-[#F2F6FC] focus:outline-none focus:border-[#20CFFF]"
         />
         <button
           type="submit"
-          className="px-3 py-1.5 rounded bg-[#20CFFF] text-[#080E18] text-xs font-semibold inline-flex items-center gap-1"
+          disabled={scanning}
+          className="px-3 py-1.5 rounded-lg bg-[#20CFFF] text-[#080E18] text-xs font-semibold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
-          <Search className="w-3.5 h-3.5" />
-          <span>Scan</span>
+          {scanning ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+          <span>{scanning ? (isAr ? 'جاري الفحص' : 'Scanning') : (isAr ? 'فحص حي' : 'Deep Scan')}</span>
         </button>
       </form>
 
-      {scanResult && (
-        <div className="p-3 rounded-lg bg-[#101B2B] border border-[#8CA1BC]/15 space-y-1.5 text-xs">
-          <div className="flex items-center justify-between">
-            <RiskIndicator level={scanResult.riskLevel} />
-            <span className="font-mono tabular-nums text-[#8CA1BC]">
-              Index {scanResult.riskScore}/100
-            </span>
-          </div>
-          <div className="font-mono text-[11px] truncate text-[#F2F6FC]">{scanResult.normalizedUrl}</div>
-          <div className="text-[11px] text-[#8CA1BC]">{scanResult.recommendedAction}</div>
+      {scanError && (
+        <div className="px-3 py-2 rounded-lg border border-[#FFB547]/30 bg-[#FFB547]/10 text-[11px] text-[#FFB547]">
+          {scanError}
         </div>
       )}
 
-      <div className="divide-y divide-[#8CA1BC]/12 rounded-lg border border-[#8CA1BC]/15 bg-[#101B2B] text-xs">
+      {/* Active Site Security Posture + Evidence */}
+      {scanResult ? (
+        <div className="p-3.5 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/16 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <RiskIndicator level={scanResult.riskLevel} />
+            <div className="flex items-center gap-2 font-mono text-[11px] text-[#8CA1BC]">
+              <span className="inline-flex items-center gap-1">
+                {isHttps ? (
+                  <Lock className="w-3 h-3 text-[#23D69A]" />
+                ) : (
+                  <Unlock className="w-3 h-3 text-[#FFB547]" />
+                )}
+                {isHttps ? 'HTTPS' : 'HTTP'}
+              </span>
+              <span>·</span>
+              <span className="tabular-nums text-[#F2F6FC] font-semibold">
+                {scanResult.riskScore}/100
+              </span>
+            </div>
+          </div>
+
+          <div className="font-mono text-[11px] truncate text-[#F2F6FC]" dir="ltr">
+            {scanResult.normalizedUrl}
+          </div>
+          <div className="text-[11px] text-[#8CA1BC] leading-relaxed">
+            {scanResult.recommendedAction}
+          </div>
+
+          {scanResult.evidence.length > 0 && (
+            <div className="pt-2 border-t border-[#8CA1BC]/12 space-y-1">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8CA1BC]">
+                {isAr ? 'الأدلة المرصودة' : 'Observed Evidence'} ({scanResult.evidence.length})
+              </div>
+              {scanResult.evidence.slice(0, 3).map((ev) => (
+                <div key={ev.id} className="flex items-start gap-1.5 text-[11px] text-[#F2F6FC]">
+                  <AlertTriangle className="w-3 h-3 text-[#FFB547] shrink-0 mt-0.5" />
+                  <span className="line-clamp-2">{ev.title}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="p-3 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 text-[11px] text-[#8CA1BC]">
+          {isAr
+            ? 'افتح أي موقع ويب أو أدخل رابطاً أعلاه لبدء الفحص الفوري.'
+            : 'Open any website or enter a URL above to inspect threats and page signals.'}
+        </div>
+      )}
+
+      {/* Real Privacy Shield Active Site Summary */}
+      {privacyReport && (
+        <div className="p-3 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <EyeOff className="w-4 h-4 text-[#20CFFF] shrink-0" />
+            <div className="min-w-0">
+              <div className="font-medium text-[#F2F6FC] truncate">
+                {privacyReport.siteDomain}
+              </div>
+              <div className="text-[11px] text-[#8CA1BC] font-mono">
+                {isAr
+                  ? `${privacyReport.blockedRequests} متتبع محظور · ${privacyReport.trackers.length} نطاق طرف ثالث`
+                  : `${privacyReport.blockedRequests} blocked · ${privacyReport.trackers.length} 3rd-party`}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={toggleSiteTrackerException}
+            className="px-2.5 py-1 rounded border border-[#8CA1BC]/25 text-[11px] font-medium hover:border-[#20CFFF] shrink-0"
+          >
+            {siteExceptionActive
+              ? (isAr ? 'تفعيل الحظر' : 'Re-Enable')
+              : (isAr ? 'استثناء الموقع' : 'Trust Site')}
+          </button>
+        </div>
+      )}
+
+      {/* Latest Inspected Download */}
+      {latestDownload && (
+        <div className="px-3 py-2 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Download className="w-3.5 h-3.5 text-[#20CFFF] shrink-0" />
+            <span className="truncate font-mono text-[#F2F6FC]" dir="ltr">
+              {latestDownload.filename}
+            </span>
+          </div>
+          <RiskIndicator level={latestDownload.riskLevel} />
+        </div>
+      )}
+
+      {/* Quick Protection Switches */}
+      <div className="divide-y divide-[#8CA1BC]/12 rounded-xl border border-[#8CA1BC]/15 bg-[#101B2B]">
         {[
-          { key: 'realTimeProtection' as const, label: 'Real-Time Web Guard' },
-          { key: 'downloadProtection' as const, label: 'Download Guard' },
-          { key: 'trackerProtection' as const, label: 'Privacy Shield' },
+          {
+            key: 'realTimeProtection' as const,
+            label: isAr ? 'الحماية الفورية للمواقع' : 'Real-Time Web Guard',
+          },
+          {
+            key: 'downloadProtection' as const,
+            label: isAr ? 'حماية التحميلات' : 'Download Guard',
+          },
+          {
+            key: 'trackerProtection' as const,
+            label: isAr ? 'حجب المتتبعات بالشبكة' : 'Network Tracker Shield',
+          },
         ].map((item) => (
           <div key={item.key} className="flex items-center justify-between px-3 py-2">
             <span className="inline-flex items-center gap-1.5">
@@ -133,14 +382,38 @@ export const PopupApp: React.FC = () => {
                 settings[item.key] ? 'text-[#23D69A]' : 'text-[#8CA1BC]'
               }`}
             >
-              {settings[item.key] ? 'ACTIVE' : 'PAUSED'}
+              {settings[item.key] ? (isAr ? 'مفعّل' : 'ACTIVE') : (isAr ? 'متوقف' : 'PAUSED')}
             </button>
           </div>
         ))}
       </div>
 
+      {/* Direct Action Shortcuts */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            openDashboard(
+              `#nav=url_forensics&url=${encodeURIComponent(activeUrl)}`
+            )
+          }
+          className="px-3 py-2 rounded-lg border border-[#8CA1BC]/25 bg-[#101B2B] hover:border-[#20CFFF] text-[11px] font-medium inline-flex items-center justify-center gap-1.5"
+        >
+          <FileSearch className="w-3.5 h-3.5 text-[#20CFFF]" />
+          <span>{isAr ? 'المختبر الجنائي' : 'Forensics Lab'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openDashboard('#nav=soc_command_center')}
+          className="px-3 py-2 rounded-lg border border-[#8CA1BC]/25 bg-[#101B2B] hover:border-[#D4AF37] text-[11px] font-medium inline-flex items-center justify-center gap-1.5"
+        >
+          <Activity className="w-3.5 h-3.5 text-[#D4AF37]" />
+          <span>{isAr ? 'مركز العمليات SOC' : 'SOC Center'}</span>
+        </button>
+      </div>
+
       <div className="text-[10px] text-center text-[#8CA1BC]">
-        SamAbdennourTECH · Local-First Protection
+        {t.developer} · {isAr ? 'حماية محلية ومباشرة' : 'Real-Time Chromium Protection'}
       </div>
     </div>
   );

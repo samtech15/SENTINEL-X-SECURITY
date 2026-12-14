@@ -10,18 +10,86 @@ import type {
   ThreatRadarIndicator,
 } from '../types/security';
 
+const EXTENSION_BACKEND_KEY = 'sentinelx_backend_url';
+const DEFAULT_HOSTED_API_BASE =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_EXTENSION_API_URL) ||
+  'https://ais-dev-6expr4bun3cbzo42ml7yjv-349216314581.europe-west2.run.app';
+
+export function isExtensionEnvironment(): boolean {
+  try {
+    return typeof location !== 'undefined' && location.protocol === 'chrome-extension:';
+  } catch {
+    return false;
+  }
+}
+
+export async function getExtensionBackendUrl(): Promise<string> {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const stored = await chrome.storage.local.get(EXTENSION_BACKEND_KEY);
+      const val = stored?.[EXTENSION_BACKEND_KEY];
+      if (typeof val === 'string' && val.trim()) {
+        return val.trim().replace(/\/+$/, '');
+      }
+    }
+    if (typeof localStorage !== 'undefined') {
+      const val = localStorage.getItem(EXTENSION_BACKEND_KEY);
+      if (val && val.trim()) return val.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return DEFAULT_HOSTED_API_BASE.replace(/\/+$/, '');
+}
+
+export async function setExtensionBackendUrl(url: string): Promise<string> {
+  const clean = url.trim().replace(/\/+$/, '') || DEFAULT_HOSTED_API_BASE;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.set({ [EXTENSION_BACKEND_KEY]: clean });
+    }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(EXTENSION_BACKEND_KEY, clean);
+    }
+  } catch {
+    // Ignore storage write error
+  }
+  return clean;
+}
+
+async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (!isExtensionEnvironment()) {
+    return fetch(path, init);
+  }
+
+  const primaryBase = await getExtensionBackendUrl();
+  try {
+    return await fetch(`${primaryBase}${path}`, init);
+  } catch (primaryErr) {
+    if (primaryBase !== 'http://localhost:3000') {
+      try {
+        return await fetch(`http://localhost:3000${path}`, init);
+      } catch {
+        throw primaryErr;
+      }
+    }
+    throw primaryErr;
+  }
+}
+
 export async function apiFetchProvidersStatus(): Promise<{
   providers: ProviderStatusInfo[];
   aiConfigured: boolean;
   timestamp: string;
 }> {
-  const resp = await fetch('/api/providers/status');
+  const resp = await apiFetch('/api/providers/status');
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();
 }
 
 export async function apiFetchConfigAudit(): Promise<ConfigurationAuditReport> {
-  const resp = await fetch('/api/config/audit');
+  const resp = await apiFetch('/api/config/audit');
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();
 }
@@ -30,7 +98,7 @@ export async function apiVerifyLiveConnections(): Promise<{
   checkedAt: string;
   results: Array<{ service: string; ok: boolean; message: string }>;
 }> {
-  const resp = await fetch('/api/providers/verify', { method: 'POST' });
+  const resp = await apiFetch('/api/providers/verify', { method: 'POST' });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();
 }
@@ -44,7 +112,7 @@ export async function apiScanUrl(payload: {
   consentGranted: boolean;
   inspectWebsite?: boolean;
 }): Promise<SecurityScanResult> {
-  const resp = await fetch('/api/scan/url', {
+  const resp = await apiFetch('/api/scan/url', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -65,7 +133,7 @@ export async function apiInspectForensics(payload: {
   consentGranted: boolean;
   analysisNotes?: string;
 }): Promise<ForensicInvestigation> {
-  const resp = await fetch('/api/forensics/inspect', {
+  const resp = await apiFetch('/api/forensics/inspect', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -88,7 +156,7 @@ export async function apiLookupDownloadHash(payload: {
   harmless: number;
   undetected: number;
 }> {
-  const resp = await fetch('/api/downloads/hash-lookup', {
+  const resp = await apiFetch('/api/downloads/hash-lookup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -106,7 +174,7 @@ export async function apiFetchRadarIndicators(): Promise<{
   fetchedAt: string;
   unavailableReason?: string;
 }> {
-  const resp = await fetch('/api/radar/indicators');
+  const resp = await apiFetch('/api/radar/indicators');
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();
 }
@@ -117,7 +185,7 @@ export async function apiAnalyzeWithAi(payload: {
   consentGranted: boolean;
   scanContext?: unknown;
 }): Promise<AiAnalysisStructuredResponse> {
-  const resp = await fetch('/api/ai/analyze', {
+  const resp = await apiFetch('/api/ai/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

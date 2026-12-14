@@ -92,8 +92,24 @@ export default function App() {
   const [auditTrail, setAuditTrail] = useState<AuditTrailEntry[]>([]);
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([]);
 
-  const [forensicsInitialUrl, setForensicsInitialUrl] = useState('');
+  const [forensicsInitialUrl, setForensicsInitialUrl] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.hash.includes('url=')) {
+      const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      return params.get('url') || '';
+    }
+    return '';
+  });
   const [aiInitialContextId, setAiInitialContextId] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.hash.includes('nav=')) {
+      const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const requested = params.get('nav') as NavSection | null;
+      if (requested && NAV_ITEMS.some((i) => i.id === requested)) {
+        setActiveNav(requested);
+      }
+    }
+  }, []);
 
   const t = TRANSLATIONS[settings.language];
 
@@ -160,8 +176,41 @@ export default function App() {
         // Backend status check failed silently without breaking offline local features
       }
     })();
+
+    // Live-sync IndexedDB views when Chrome extension background worker logs new scans/downloads/privacy
+    const handleStorageChange = async (
+      _changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string
+    ) => {
+      if (areaName !== 'local' || !mounted) return;
+      const [scans, dls, privs, evts, notifs, audits] = await Promise.all([
+        getAllRecords<SecurityScanResult>('scan_history'),
+        getAllRecords<DownloadInspectionRecord>('download_history'),
+        getAllRecords<PrivacySiteReport>('privacy_reports'),
+        getAllRecords<SocSecurityEvent>('soc_events'),
+        getAllRecords<SecurityNotification>('notifications'),
+        getAllRecords<AuditTrailEntry>('audit_trail'),
+      ]);
+      if (!mounted) return;
+      const byDesc = <T extends { timestamp: string }>(arr: T[]) =>
+        [...arr].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+      setScanHistory(byDesc(scans));
+      setDownloadHistory(byDesc(dls));
+      setPrivacyReports(privs);
+      setSocEvents(byDesc(evts));
+      setNotifications(byDesc(notifs));
+      setAuditTrail(byDesc(audits));
+    };
+
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.addListener(handleStorageChange);
+    }
+
     return () => {
       mounted = false;
+      if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.removeListener(handleStorageChange);
+      }
     };
   }, []);
 

@@ -1,7 +1,7 @@
 import { extractDomainParts } from '../scanners/urlIntelligence';
 import type { PrivacySiteReport, TrackerCategory, TrackerDetection } from '../types/security';
 
-const DISCONNECT_TRACKER_RULES: Array<{ domain: string; category: TrackerCategory }> = [
+export const DISCONNECT_TRACKER_RULES: Array<{ domain: string; category: TrackerCategory }> = [
   // Advertising
   { domain: 'doubleclick.net', category: 'advertising' },
   { domain: 'googlesyndication.com', category: 'advertising' },

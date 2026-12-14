@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, ExternalLink, Info, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
 import type { TranslationBundle } from '../locales/translations';
-import { apiVerifyLiveConnections } from '../services/apiClient';
+import {
+  apiVerifyLiveConnections,
+  getExtensionBackendUrl,
+  isExtensionEnvironment,
+  setExtensionBackendUrl,
+} from '../services/apiClient';
 import type {
   AppLanguage,
   AppTheme,
@@ -42,6 +47,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     message: string;
   }> | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const inExtension = isExtensionEnvironment();
+  const [backendUrlInput, setBackendUrlInput] = useState('');
+  const [backendSavedMsg, setBackendSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!inExtension) return;
+    void getExtensionBackendUrl().then((u) => setBackendUrlInput(u));
+  }, [inExtension]);
 
   const addDomain = async (listKey: 'whitelist' | 'blacklist', raw: string) => {
     const clean = raw.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
@@ -76,6 +89,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {inExtension && (
+        <div className="rounded-xl border border-[#20CFFF]/30 bg-white dark:bg-[#101B2B] p-6 space-y-3">
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-[#F2F6FC]">
+            Extension Server Connection
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-[#8CA1BC]">
+            Connects the Chrome extension to your live SENTINEL X server for threat feeds, Forensics Lab, and Sentinel AI.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2 text-xs">
+            <input
+              type="url"
+              value={backendUrlInput}
+              onChange={(e) => setBackendUrlInput(e.target.value)}
+              placeholder="https://..."
+              dir="ltr"
+              className="flex-1 px-3 py-2 font-mono rounded-lg bg-slate-50 dark:bg-[#080E18] border border-slate-300 dark:border-[#8CA1BC]/25 text-slate-900 dark:text-[#F2F6FC]"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const saved = await setExtensionBackendUrl(backendUrlInput);
+                setBackendUrlInput(saved);
+                setBackendSavedMsg('Saved! Testing connection...');
+                await handleVerifyLive();
+                setBackendSavedMsg('Connected & saved.');
+              }}
+              className="px-4 py-2 rounded-lg bg-[#0099C7] dark:bg-[#20CFFF] text-white dark:text-[#080E18] font-semibold whitespace-nowrap"
+            >
+              Save & Test Connection
+            </button>
+          </div>
+          {backendSavedMsg && (
+            <div className="text-[11px] text-[#15996C] dark:text-[#23D69A]">{backendSavedMsg}</div>
+          )}
+        </div>
+      )}
+
       {/* Owner-Friendly Service Readiness & Setup Audit */}
       <div className="rounded-xl border border-slate-200 dark:border-[#8CA1BC]/16 bg-white dark:bg-[#101B2B] p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
