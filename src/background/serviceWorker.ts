@@ -134,18 +134,19 @@ function badgeForRisk(
   level: SecurityScanResult['riskLevel'],
   riskScore: number
 ): { text: string; color: string } {
-  const pct = `${Math.max(0, Math.min(100, Math.round(riskScore)))}%`;
+  const safetyPct = Math.max(0, Math.min(100, 100 - Math.round(riskScore)));
+  const text = `${safetyPct}%`;
   switch (level) {
     case 'CRITICAL_RISK':
-      return { text: pct, color: '#FF4D65' };
+      return { text, color: '#FF4D65' };
     case 'HIGH_RISK':
-      return { text: pct, color: '#FF4D65' };
+      return { text, color: '#FF4D65' };
     case 'MEDIUM_RISK':
-      return { text: pct, color: '#FFB547' };
+      return { text, color: '#FFB547' };
     case 'LOW_RISK':
-      return { text: pct, color: '#20CFFF' };
+      return { text, color: '#20CFFF' };
     default:
-      return { text: pct, color: '#23D69A' };
+      return { text, color: '#23D69A' };
   }
 }
 
@@ -229,13 +230,14 @@ async function evaluateTabUrl(
     settings.notificationsSilent
   );
 
+  const safetyScore = Math.max(0, Math.min(100, 100 - Math.round(scan.riskScore)));
   const badge = badgeForRisk(scan.riskLevel, scan.riskScore);
   try {
     await chrome.action.setBadgeText({ tabId, text: badge.text });
     await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
     await chrome.action.setTitle({
       tabId,
-      title: `SENTINEL X: ${scan.riskScore}% Risk (${scan.riskLevel.replace('_', ' ')}) · ${scan.evidence.length} indicator(s)`,
+      title: `SENTINEL X: ${safetyScore}% Safety (${scan.riskScore}% Risk · ${scan.riskLevel.replace('_', ' ')}) — Click to verify with Deep Scan`,
     });
   } catch {
     // Tab may have closed mid-scan
@@ -309,8 +311,20 @@ async function countThirdPartyCookiesForDomain(siteDomain: string, pageUrl: stri
   }
 }
 
+async function evaluateAllOpenTabsOnStartup(): Promise<void> {
+  try {
+    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (activeTab?.id !== undefined && activeTab.url) {
+      await evaluateTabUrl(activeTab.id, activeTab.url);
+    }
+  } catch {
+    // Ignore restricted/no-tab contexts
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   void syncDeclarativeTrackerRules();
+  void evaluateAllOpenTabsOnStartup();
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: CONTEXT_MENU_SCAN_LINK,
@@ -327,6 +341,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onStartup.addListener(() => {
   void syncDeclarativeTrackerRules();
+  void evaluateAllOpenTabsOnStartup();
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -386,8 +401,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'complete' && tab.url) {
-    void evaluateTabUrl(tabId, tab.url);
+  const targetUrl = changeInfo.url || (changeInfo.status === 'complete' ? tab.url : undefined);
+  if (targetUrl) {
+    void evaluateTabUrl(tabId, targetUrl);
   }
 });
 
@@ -408,12 +424,13 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
       | undefined;
     const cached = existing?.[String(tabId)];
     if (cached && cached.target === tab.url) {
+      const safetyScore = Math.max(0, Math.min(100, 100 - Math.round(cached.riskScore)));
       const badge = badgeForRisk(cached.riskLevel, cached.riskScore);
       await chrome.action.setBadgeText({ tabId, text: badge.text });
       await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
       await chrome.action.setTitle({
         tabId,
-        title: `SENTINEL X: ${cached.riskScore}% Risk (${cached.riskLevel.replace('_', ' ')}) · ${cached.evidence.length} indicator(s)`,
+        title: `SENTINEL X: ${safetyScore}% Safety (${cached.riskScore}% Risk · ${cached.riskLevel.replace('_', ' ')}) — Click to verify with Deep Scan`,
       });
     } else {
       void evaluateTabUrl(tabId, tab.url);

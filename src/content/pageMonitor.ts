@@ -358,9 +358,10 @@ function renderHud(): void {
     const grid = document.createElement('div');
     grid.className = 'sx-grid';
 
+    const safetyScore = Math.max(0, Math.min(100, 100 - Math.round(scan.riskScore)));
     const stats: Array<{ k: string; v: string; color?: string }> = [
-      { k: isAr ? 'نسبة الخطر' : 'Risk Score', v: `${scan.riskScore}%`, color: accent },
-      { k: isAr ? 'المؤشرات' : 'Indicators', v: String(scan.evidence.length) },
+      { k: isAr ? 'نسبة الأمان' : 'Safety Rate', v: `${safetyScore}%`, color: accent },
+      { k: isAr ? 'معدل الخطر' : 'Risk Score', v: `${scan.riskScore}%` },
       {
         k: isAr ? 'متتبعات محجوبة' : 'Blocked Trackers',
         v: String(latestHudPrivacy?.blockedRequests ?? 0),
@@ -487,9 +488,10 @@ function renderHud(): void {
   const dot = document.createElement('span');
   dot.className = 'sx-dot';
 
+  const safetyPct = Math.max(0, Math.min(100, 100 - Math.round(scan.riskScore)));
   const pct = document.createElement('span');
   pct.className = 'sx-pct';
-  pct.textContent = `${scan.riskScore}%`;
+  pct.textContent = isAr ? `الأمان ${safetyPct}%` : `Safety ${safetyPct}%`;
 
   const lbl = document.createElement('span');
   lbl.className = 'sx-label';

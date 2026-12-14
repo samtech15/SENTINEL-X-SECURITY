@@ -749,6 +749,7 @@ export default function App() {
         }}
         onNavigateDashboard={(sec) => setActiveNav(sec)}
         onToggleSetting={(key) => updateSettings({ [key]: !settings[key] })}
+        onUpdateSettings={updateSettings}
       />
     </div>
   );
