@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#15243A"/>
+      <stop offset="100%" stop-color="#080E18"/>
+    </linearGradient>
+    <linearGradient id="silverRim" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2EAF4"/>
+      <stop offset="48%" stop-color="#8CA1BC"/>
+      <stop offset="100%" stop-color="#D4AF37"/>
+    </linearGradient>
+    <linearGradient id="cyanEye" x1="40" y1="54" x2="88" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#20CFFF"/>
+      <stop offset="100%" stop-color="#23D69A"/>
+    </linearGradient>
+  </defs>
+  <path d="M64 8L18 25V60C18 89.5 37.6 113.8 64 121C90.4 113.8 110 89.5 110 60V25L64 8Z" fill="url(#bgGrad)" stroke="url(#silverRim)" stroke-width="4.5"/>
+  <path d="M64 17L27 31V60C27 83.8 43 103.6 64 110.2C85 103.6 101 83.8 101 60V31L64 17Z" stroke="#20CFFF" stroke-opacity="0.28" stroke-width="1.5"/>
+  <!-- Circuit traces -->
+  <path d="M35 42H46L52 48M93 42H82L76 48M38 82H49L55 76M90 82H79L73 76" stroke="#20CFFF" stroke-opacity="0.45" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="35" cy="42" r="2.2" fill="#20CFFF"/>
+  <circle cx="93" cy="42" r="2.2" fill="#20CFFF"/>
+  <circle cx="38" cy="82" r="2.2" fill="#D4AF37"/>
+  <circle cx="90" cy="82" r="2.2" fill="#D4AF37"/>
+  <!-- Stylized Sentinel Guardian / Eagle Crest -->
+  <path d="M33 48L49 41L64 53L79 41L95 48L84 62L64 49L44 62L33 48Z" fill="#C8D6E8" fill-opacity="0.9"/>
+  <path d="M48 34L64 26L80 34L64 44L48 34Z" fill="#D4AF37"/>
+  <!-- Central Digital Eye -->
+  <path d="M38 66C45.5 55.5 54.5 51 64 51C73.5 51 82.5 55.5 90 66C82.5 76.5 73.5 81 64 81C54.5 81 45.5 76.5 38 66Z" fill="#080E18" stroke="url(#cyanEye)" stroke-width="3"/>
+  <circle cx="64" cy="66" r="8.5" fill="#20CFFF"/>
+  <circle cx="64" cy="66" r="3.6" fill="#080E18"/>
+  <circle cx="66.5" cy="63.5" r="1.4" fill="#F2F6FC"/>
+  <!-- Lower X Chevron -->
+  <path d="M51 87L64 97L77 87" stroke="#D4AF37" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

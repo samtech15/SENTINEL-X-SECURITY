@@ -1,0 +1,79 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --sx-bg: #f4f7fb;
+    --sx-secondary: #ffffff;
+    --sx-surface: #e9eff7;
+    --sx-border: rgba(15, 23, 42, 0.1);
+    --sx-text: #0b1320;
+    --sx-muted: #52647c;
+    --sx-cyan: #0099c7;
+    --sx-gold: #b88b1e;
+    --sx-success: #15996c;
+    --sx-warning: #c87b12;
+    --sx-danger: #d92d47;
+  }
+
+  .dark {
+    --sx-bg: #080e18;
+    --sx-secondary: #101b2b;
+    --sx-surface: #15243a;
+    --sx-border: rgba(140, 161, 188, 0.16);
+    --sx-text: #f2f6fc;
+    --sx-muted: #8ca1bc;
+    --sx-cyan: #20cfff;
+    --sx-gold: #d4af37;
+    --sx-success: #23d69a;
+    --sx-warning: #ffb547;
+    --sx-danger: #ff4d65;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--sx-bg);
+    color: var(--sx-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+    text-wrap: balance;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar for dark intelligence UI */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(140, 161, 188, 0.28);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(32, 207, 255, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

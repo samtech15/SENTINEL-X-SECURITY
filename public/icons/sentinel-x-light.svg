@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bgLight" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2F6FC"/>
+      <stop offset="100%" stop-color="#DCE6F2"/>
+    </linearGradient>
+    <linearGradient id="navyRim" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#101B2B"/>
+      <stop offset="100%" stop-color="#1E3554"/>
+    </linearGradient>
+  </defs>
+  <path d="M64 8L18 25V60C18 89.5 37.6 113.8 64 121C90.4 113.8 110 89.5 110 60V25L64 8Z" fill="url(#bgLight)" stroke="url(#navyRim)" stroke-width="4.5"/>
+  <path d="M33 48L49 41L64 53L79 41L95 48L84 62L64 49L44 62L33 48Z" fill="#101B2B"/>
+  <path d="M48 34L64 26L80 34L64 44L48 34Z" fill="#B88B1E"/>
+  <path d="M38 66C45.5 55.5 54.5 51 64 51C73.5 51 82.5 55.5 90 66C82.5 76.5 73.5 81 64 81C54.5 81 45.5 76.5 38 66Z" fill="#101B2B" stroke="#0099C7" stroke-width="3"/>
+  <circle cx="64" cy="66" r="8.5" fill="#0099C7"/>
+  <circle cx="64" cy="66" r="3.6" fill="#F2F6FC"/>
+  <path d="M51 87L64 97L77 87" stroke="#B88B1E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
