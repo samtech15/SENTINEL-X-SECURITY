@@ -203,6 +203,8 @@ export interface DownloadInspectionRecord {
   indicators: string[];
   doubleExtensionDetected: boolean;
   riskyExtension: boolean;
+  detectedSignature?: string | null;
+  signatureMismatch?: boolean;
   vtHashChecked: boolean;
   vtDetectionSummary?: string;
   recommendedAction: string;

@@ -29,13 +29,13 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
   const [vtBusyId, setVtBusyId] = useState<string | null>(null);
   const [vtFeedback, setVtFeedback] = useState<string | null>(null);
 
-  const handleLocalFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const [dragActive, setDragActive] = useState(false);
+
+  const inspectFileObject = async (file: File) => {
     setBusy(true);
     setVtFeedback(null);
     try {
-      // Hash strictly inside the browser via Web Crypto — never uploads the file
+      // Hash and magic-byte inspect strictly inside the browser — never uploads the file
       const buffer = await file.arrayBuffer();
       const rec = await inspectDownloadItem({
         filename: file.name,
@@ -47,7 +47,22 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
       await onRecordDownload(rec);
     } finally {
       setBusy(false);
-      e.target.value = '';
+    }
+  };
+
+  const handleLocalFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await inspectFileObject(file);
+    e.target.value = '';
+  };
+
+  const handleDropFile = async (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await inspectFileObject(file);
     }
   };
 
@@ -109,13 +124,25 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
             </p>
           </div>
 
-          <label className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 dark:border-[#8CA1BC]/30 bg-slate-50 dark:bg-[#080E18] p-6 cursor-pointer hover:border-[#20CFFF] transition-colors">
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={handleDropFile}
+            className={`flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 cursor-pointer transition-colors ${
+              dragActive
+                ? 'border-[#20CFFF] bg-[#20CFFF]/10'
+                : 'border-slate-300 dark:border-[#8CA1BC]/30 bg-slate-50 dark:bg-[#080E18] hover:border-[#20CFFF]'
+            }`}
+          >
             <Upload className="w-6 h-6 text-[#0099C7] dark:text-[#20CFFF]" />
             <span className="text-xs font-semibold text-slate-800 dark:text-[#F2F6FC]">
-              {busy ? 'Computing local SHA-256...' : 'Choose local file to hash & inspect'}
+              {busy ? 'Inspecting binary header & SHA-256...' : 'Drop a file here or click to inspect'}
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-[#8CA1BC]">
-              Zero automatic uploads · Local Web Crypto SHA-256
+            <span className="text-[11px] text-slate-500 dark:text-[#8CA1BC] text-center">
+              Zero uploads · Detects disguised executables (MZ/ELF/Mach-O) & computes local SHA-256
             </span>
             <input type="file" onChange={handleLocalFilePick} className="sr-only" />
           </label>
@@ -212,7 +239,7 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
               <div key={rec.id} className="p-6 space-y-2.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-3 min-w-0">
-                    {rec.doubleExtensionDetected || rec.riskyExtension ? (
+                    {rec.doubleExtensionDetected || rec.riskyExtension || rec.signatureMismatch ? (
                       <FileWarning className="w-4 h-4 text-[#D92D47] dark:text-[#FF4D65] shrink-0" />
                     ) : (
                       <CheckCircle2 className="w-4 h-4 text-[#15996C] dark:text-[#23D69A] shrink-0" />
@@ -227,6 +254,15 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
                     <span>{new Date(rec.timestamp).toLocaleString()}</span>
                   </div>
                 </div>
+
+                {rec.detectedSignature && (
+                  <div className="text-xs font-mono text-slate-700 dark:text-[#8CA1BC]">
+                    Binary Header Signature:{' '}
+                    <span className={rec.signatureMismatch ? 'text-[#FF4D65] font-semibold' : 'text-[#23D69A]'}>
+                      {rec.detectedSignature}
+                    </span>
+                  </div>
+                )}
 
                 {rec.sha256 && (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs bg-slate-50 dark:bg-[#080E18] px-3 py-2 rounded-lg border border-slate-200 dark:border-[#8CA1BC]/12">

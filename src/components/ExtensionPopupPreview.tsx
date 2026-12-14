@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink, Lock, Power, Search, Shield, ShieldCheck, X } from 'lucide-react';
 import type { NavSection, SecurityScanResult, SentinelSettings } from '../types/security';
+import { GitHubIcon } from './GitHubIcon';
 import { RiskIndicator } from './RiskIndicator';
 import { SentinelLogo } from './SentinelLogo';
 
@@ -125,7 +126,7 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
             </div>
             {latestScan && (
               <div className="flex items-center gap-2 text-[11px] text-[#8CA1BC] font-mono tabular-nums">
-                <span>Index {latestScan.riskScore}/100</span>
+                <span className="text-[#20CFFF] font-bold">{latestScan.riskScore}% Risk</span>
                 <span aria-hidden="true">·</span>
                 <span>Confidence {latestScan.confidence}%</span>
                 <span aria-hidden="true">·</span>
@@ -198,28 +199,39 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
           </div>
 
           {/* Navigation Shortcuts */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onNavigateDashboard('url_forensics');
               }}
-              className="px-3 py-2 rounded-lg border border-[#8CA1BC]/20 bg-[#101B2B] hover:border-[#20CFFF]/50 text-xs font-medium text-[#F2F6FC] transition-colors inline-flex items-center justify-center gap-1.5"
+              className="px-2.5 py-2 rounded-lg border border-[#8CA1BC]/20 bg-[#101B2B] hover:border-[#20CFFF]/50 text-xs font-medium text-[#F2F6FC] transition-colors inline-flex items-center justify-center gap-1.5"
             >
               <ExternalLink className="w-3.5 h-3.5 text-[#20CFFF]" />
-              <span>Forensics Lab</span>
+              <span>Forensics</span>
             </button>
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onNavigateDashboard('soc_command_center');
+                onNavigateDashboard('download_guard');
               }}
-              className="px-3 py-2 rounded-lg border border-[#8CA1BC]/20 bg-[#101B2B] hover:border-[#D4AF37]/50 text-xs font-medium text-[#F2F6FC] transition-colors inline-flex items-center justify-center gap-1.5"
+              className="px-2.5 py-2 rounded-lg border border-[#8CA1BC]/20 bg-[#101B2B] hover:border-[#20CFFF]/50 text-xs font-medium text-[#F2F6FC] transition-colors inline-flex items-center justify-center gap-1.5"
             >
               <Shield className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>SOC Center</span>
+              <span>File Scan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onNavigateDashboard('developer_github');
+              }}
+              className="px-2.5 py-2 rounded-lg border border-[#8CA1BC]/20 bg-[#101B2B] hover:border-[#20CFFF]/50 text-xs font-medium text-[#F2F6FC] transition-colors inline-flex items-center justify-center gap-1.5"
+            >
+              <GitHubIcon className="w-3.5 h-3.5 text-[#20CFFF]" />
+              <span>GitHub</span>
             </button>
           </div>
 

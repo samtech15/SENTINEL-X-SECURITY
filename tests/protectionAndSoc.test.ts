@@ -26,6 +26,20 @@ describe('Download Guard Classification', () => {
     const ext = analyzeFilenameExtensions('invoice\u202egnp.exe');
     expect(ext.indicators.some((i) => i.includes('U+202E'))).toBe(true);
   });
+
+  it('catches Windows PE executable magic bytes disguised as a .pdf file', async () => {
+    const mzHeader = new Uint8Array([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]);
+    const record = await inspectDownloadItem({
+      filename: 'invoice_2026.pdf',
+      url: 'local-file-inspection://browser',
+      mimeType: 'application/pdf',
+      sizeBytes: mzHeader.byteLength,
+      fileBuffer: mzHeader.buffer,
+    });
+    expect(record.signatureMismatch).toBe(true);
+    expect(record.detectedSignature).toContain('MZ');
+    expect(record.riskLevel).toBe('CRITICAL_RISK');
+  });
 });
 
 describe('Privacy Shield Tracker Intelligence', () => {

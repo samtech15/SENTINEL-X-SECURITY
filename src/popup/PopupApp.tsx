@@ -2,30 +2,55 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   EyeOff,
+  FileCheck2,
   FileSearch,
+  FileWarning,
   Lock,
   Power,
   RefreshCw,
   Search,
   ShieldCheck,
   Unlock,
+  Upload,
 } from 'lucide-react';
+import { GitHubIcon } from '../components/GitHubIcon';
 import { RiskIndicator } from '../components/RiskIndicator';
 import { SentinelLogo } from '../components/SentinelLogo';
+import { inspectDownloadItem } from '../downloads/downloadGuard';
 import { correlateThreatIntelligence } from '../intelligence/correlationEngine';
 import { TRANSLATIONS } from '../locales/translations';
 import { extractDomainParts } from '../scanners/urlIntelligence';
-import { apiScanUrl } from '../services/apiClient';
+import { apiLookupDownloadHash, apiScanUrl } from '../services/apiClient';
+import { putRecord } from '../storage/indexedDb';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../storage/settingsStore';
 import type {
   DownloadInspectionRecord,
   PrivacySiteReport,
+  RiskLevel,
   SecurityScanResult,
   SentinelSettings,
 } from '../types/security';
+
+const DOWNLOAD_CACHE_KEY = 'sentinelx_downloads';
+
+function riskPercentColor(level: RiskLevel): string {
+  switch (level) {
+    case 'CRITICAL_RISK':
+    case 'HIGH_RISK':
+      return '#FF4D65';
+    case 'MEDIUM_RISK':
+      return '#FFB547';
+    case 'LOW_RISK':
+      return '#20CFFF';
+    default:
+      return '#23D69A';
+  }
+}
 
 export const PopupApp: React.FC = () => {
   const [settings, setSettings] = useState<SentinelSettings>(DEFAULT_SETTINGS);
@@ -34,8 +59,16 @@ export const PopupApp: React.FC = () => {
   const [scanResult, setScanResult] = useState<SecurityScanResult | null>(null);
   const [privacyReport, setPrivacyReport] = useState<PrivacySiteReport | null>(null);
   const [latestDownload, setLatestDownload] = useState<DownloadInspectionRecord | null>(null);
+  const [popupView, setPopupView] = useState<'site' | 'file'>('site');
+  const [deepDetailsOpen, setDeepDetailsOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileDragActive, setFileDragActive] = useState(false);
+  const [inspectedFile, setInspectedFile] = useState<DownloadInspectionRecord | null>(null);
+  const [vtBusy, setVtBusy] = useState(false);
+  const [vtMessage, setVtMessage] = useState<string | null>(null);
 
   const t = TRANSLATIONS[settings.language];
   const isAr = settings.language === 'ar';
@@ -60,15 +93,16 @@ export const PopupApp: React.FC = () => {
           const stored = await chrome.storage.local.get([
             'sentinelx_tab_scans',
             'sentinelx_privacy',
-            'sentinelx_downloads',
+            DOWNLOAD_CACHE_KEY,
           ]);
 
           const tabScans = stored.sentinelx_tab_scans as Record<string, SecurityScanResult> | undefined;
           const privMap = stored.sentinelx_privacy as Record<string, PrivacySiteReport> | undefined;
-          const dls = stored.sentinelx_downloads as DownloadInspectionRecord[] | undefined;
+          const dls = stored[DOWNLOAD_CACHE_KEY] as DownloadInspectionRecord[] | undefined;
 
           if (dls && dls.length > 0) {
             setLatestDownload(dls[0]);
+            setInspectedFile(dls[0]);
           }
 
           if (tabUrl.startsWith('http://') || tabUrl.startsWith('https://')) {
@@ -85,7 +119,6 @@ export const PopupApp: React.FC = () => {
             if (tab?.id !== undefined && tabScans?.[String(tab.id)]) {
               setScanResult(tabScans[String(tab.id)]);
             } else {
-              // Immediate local evaluation while background catches up
               const localScan = correlateThreatIntelligence({
                 targetUrl: tabUrl,
                 sensitivity: s.scanSensitivity,
@@ -106,6 +139,7 @@ export const PopupApp: React.FC = () => {
     if (!clean || scanning) return;
     setScanning(true);
     setScanError(null);
+    setDeepDetailsOpen(true);
 
     try {
       if (
@@ -139,7 +173,6 @@ export const PopupApp: React.FC = () => {
         }
       }
 
-      // Direct API / local fallback for manually entered URLs
       try {
         const remote = await apiScanUrl({
           url: clean,
@@ -168,6 +201,61 @@ export const PopupApp: React.FC = () => {
       }
     } finally {
       setScanning(false);
+    }
+  };
+
+  const inspectPickedFile = async (file: File) => {
+    setFileBusy(true);
+    setVtMessage(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const record = await inspectDownloadItem({
+        filename: file.name,
+        url: 'local-file-inspection://extension-popup',
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        fileBuffer: buffer,
+      });
+
+      setInspectedFile(record);
+      setLatestDownload(record);
+      await putRecord('download_history', record as unknown as Record<string, unknown>);
+
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        const stored = await chrome.storage.local.get(DOWNLOAD_CACHE_KEY);
+        const existing = (stored[DOWNLOAD_CACHE_KEY] ?? []) as DownloadInspectionRecord[];
+        const merged = [record, ...existing.filter((d) => d.id !== record.id)].slice(0, 50);
+        await chrome.storage.local.set({ [DOWNLOAD_CACHE_KEY]: merged });
+      }
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const checkInspectedFileVt = async () => {
+    if (!inspectedFile?.sha256 || vtBusy) return;
+    setVtBusy(true);
+    setVtMessage(null);
+    try {
+      const res = await apiLookupDownloadHash({
+        sha256: inspectedFile.sha256,
+        consentGranted: settings.externalThreatLookupsConsent,
+      });
+      const updated: DownloadInspectionRecord = {
+        ...inspectedFile,
+        vtHashChecked: true,
+        vtDetectionSummary: res.verdict,
+        riskLevel: res.malicious >= 2 ? 'CRITICAL_RISK' : res.malicious >= 1 ? 'HIGH_RISK' : inspectedFile.riskLevel,
+        status: res.malicious >= 1 ? 'VERIFIED_MALICIOUS' : inspectedFile.status,
+      };
+      setInspectedFile(updated);
+      setLatestDownload(updated);
+      await putRecord('download_history', updated as unknown as Record<string, unknown>);
+      setVtMessage(res.verdict);
+    } catch (err) {
+      setVtMessage(err instanceof Error ? err.message : 'Hash lookup unavailable.');
+    } finally {
+      setVtBusy(false);
     }
   };
 
@@ -235,9 +323,10 @@ export const PopupApp: React.FC = () => {
   const siteExceptionActive = privacyReport
     ? settings.trackerExceptions.includes(privacyReport.siteDomain)
     : false;
+  const riskPctColor = scanResult ? riskPercentColor(scanResult.riskLevel) : '#23D69A';
 
   return (
-    <div className="w-[400px] bg-[#080E18] text-[#F2F6FC] p-4 space-y-3.5 text-xs">
+    <div className="w-[410px] max-h-[600px] overflow-y-auto bg-[#080E18] text-[#F2F6FC] p-4 space-y-3 text-xs">
       {/* Header */}
       <div className="flex items-center justify-between pb-3 border-b border-[#8CA1BC]/15">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -308,187 +397,462 @@ export const PopupApp: React.FC = () => {
         </div>
       ) : (
         <>
-
-      {/* URL Input & Deep Scan Action */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void runDeepScan(activeUrl, true);
-        }}
-        className="flex gap-2"
-      >
-        <input
-          type="text"
-          value={activeUrl}
-          onChange={(e) => setActiveUrl(e.target.value)}
-          placeholder="https://url-to-inspect.tld"
-          dir="ltr"
-          className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-lg bg-[#101B2B] border border-[#8CA1BC]/25 text-[#F2F6FC] focus:outline-none focus:border-[#20CFFF]"
-        />
-        <button
-          type="submit"
-          disabled={scanning}
-          className="px-3 py-1.5 rounded-lg bg-[#20CFFF] text-[#080E18] text-xs font-semibold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          {scanning ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-          <span>{scanning ? (isAr ? 'جاري الفحص' : 'Scanning') : (isAr ? 'فحص حي' : 'Deep Scan')}</span>
-        </button>
-      </form>
-
-      {scanError && (
-        <div className="px-3 py-2 rounded-lg border border-[#FFB547]/30 bg-[#FFB547]/10 text-[11px] text-[#FFB547]">
-          {scanError}
-        </div>
-      )}
-
-      {/* Active Site Security Posture + Evidence */}
-      {scanResult ? (
-        <div className="p-3.5 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/16 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <RiskIndicator level={scanResult.riskLevel} />
-            <div className="flex items-center gap-2 font-mono text-[11px] text-[#8CA1BC]">
-              <span className="inline-flex items-center gap-1">
-                {isHttps ? (
-                  <Lock className="w-3 h-3 text-[#23D69A]" />
-                ) : (
-                  <Unlock className="w-3 h-3 text-[#FFB547]" />
-                )}
-                {isHttps ? 'HTTPS' : 'HTTP'}
-              </span>
-              <span>·</span>
-              <span className="tabular-nums text-[#F2F6FC] font-semibold">
-                {scanResult.riskScore}/100
-              </span>
-            </div>
-          </div>
-
-          <div className="font-mono text-[11px] truncate text-[#F2F6FC]" dir="ltr">
-            {scanResult.normalizedUrl}
-          </div>
-          <div className="text-[11px] text-[#8CA1BC] leading-relaxed">
-            {scanResult.recommendedAction}
-          </div>
-
-          {scanResult.evidence.length > 0 && (
-            <div className="pt-2 border-t border-[#8CA1BC]/12 space-y-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8CA1BC]">
-                {isAr ? 'الأدلة المرصودة' : 'Observed Evidence'} ({scanResult.evidence.length})
-              </div>
-              {scanResult.evidence.slice(0, 3).map((ev) => (
-                <div key={ev.id} className="flex items-start gap-1.5 text-[11px] text-[#F2F6FC]">
-                  <AlertTriangle className="w-3 h-3 text-[#FFB547] shrink-0 mt-0.5" />
-                  <span className="line-clamp-2">{ev.title}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="p-3 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 text-[11px] text-[#8CA1BC]">
-          {isAr
-            ? 'افتح أي موقع ويب أو أدخل رابطاً أعلاه لبدء الفحص الفوري.'
-            : 'Open any website or enter a URL above to inspect threats and page signals.'}
-        </div>
-      )}
-
-      {/* Real Privacy Shield Active Site Summary */}
-      {privacyReport && (
-        <div className="p-3 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <EyeOff className="w-4 h-4 text-[#20CFFF] shrink-0" />
-            <div className="min-w-0">
-              <div className="font-medium text-[#F2F6FC] truncate">
-                {privacyReport.siteDomain}
-              </div>
-              <div className="text-[11px] text-[#8CA1BC] font-mono">
-                {isAr
-                  ? `${privacyReport.blockedRequests} متتبع محظور · ${privacyReport.trackers.length} نطاق طرف ثالث`
-                  : `${privacyReport.blockedRequests} blocked · ${privacyReport.trackers.length} 3rd-party`}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={toggleSiteTrackerException}
-            className="px-2.5 py-1 rounded border border-[#8CA1BC]/25 text-[11px] font-medium hover:border-[#20CFFF] shrink-0"
-          >
-            {siteExceptionActive
-              ? (isAr ? 'تفعيل الحظر' : 'Re-Enable')
-              : (isAr ? 'استثناء الموقع' : 'Trust Site')}
-          </button>
-        </div>
-      )}
-
-      {/* Latest Inspected Download */}
-      {latestDownload && (
-        <div className="px-3 py-2 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 flex items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-2 min-w-0">
-            <Download className="w-3.5 h-3.5 text-[#20CFFF] shrink-0" />
-            <span className="truncate font-mono text-[#F2F6FC]" dir="ltr">
-              {latestDownload.filename}
-            </span>
-          </div>
-          <RiskIndicator level={latestDownload.riskLevel} />
-        </div>
-      )}
-
-      {/* Quick Protection Switches */}
-      <div className="divide-y divide-[#8CA1BC]/12 rounded-xl border border-[#8CA1BC]/15 bg-[#101B2B]">
-        {[
-          {
-            key: 'realTimeProtection' as const,
-            label: isAr ? 'الحماية الفورية للمواقع' : 'Real-Time Web Guard',
-          },
-          {
-            key: 'downloadProtection' as const,
-            label: isAr ? 'حماية التحميلات' : 'Download Guard',
-          },
-          {
-            key: 'trackerProtection' as const,
-            label: isAr ? 'حجب المتتبعات بالشبكة' : 'Network Tracker Shield',
-          },
-        ].map((item) => (
-          <div key={item.key} className="flex items-center justify-between px-3 py-2">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#20CFFF]" />
-              {item.label}
-            </span>
+          {/* Mode Switch: Site Guard vs. File Inspector */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#101B2B] border border-[#8CA1BC]/15">
             <button
               type="button"
-              onClick={() => toggleProtection(item.key)}
-              className={`font-mono text-[11px] font-semibold ${
-                settings[item.key] ? 'text-[#23D69A]' : 'text-[#8CA1BC]'
+              onClick={() => setPopupView('site')}
+              className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
+                popupView === 'site'
+                  ? 'bg-[#20CFFF] text-[#080E18]'
+                  : 'text-[#8CA1BC] hover:text-[#F2F6FC]'
               }`}
             >
-              {settings[item.key] ? (isAr ? 'مفعّل' : 'ACTIVE') : (isAr ? 'متوقف' : 'PAUSED')}
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{isAr ? 'فحص الموقع' : 'Web & Deep Scan'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPopupView('file')}
+              className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
+                popupView === 'file'
+                  ? 'bg-[#20CFFF] text-[#080E18]'
+                  : 'text-[#8CA1BC] hover:text-[#F2F6FC]'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isAr ? 'فحص الملفات File' : 'Inspect File'}</span>
             </button>
           </div>
-        ))}
-      </div>
 
-      {/* Direct Action Shortcuts */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            openDashboard(
-              `#nav=url_forensics&url=${encodeURIComponent(activeUrl)}`
-            )
-          }
-          className="px-3 py-2 rounded-lg border border-[#8CA1BC]/25 bg-[#101B2B] hover:border-[#20CFFF] text-[11px] font-medium inline-flex items-center justify-center gap-1.5"
-        >
-          <FileSearch className="w-3.5 h-3.5 text-[#20CFFF]" />
-          <span>{isAr ? 'المختبر الجنائي' : 'Forensics Lab'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => openDashboard('#nav=soc_command_center')}
-          className="px-3 py-2 rounded-lg border border-[#8CA1BC]/25 bg-[#101B2B] hover:border-[#D4AF37] text-[11px] font-medium inline-flex items-center justify-center gap-1.5"
-        >
-          <Activity className="w-3.5 h-3.5 text-[#D4AF37]" />
-          <span>{isAr ? 'مركز العمليات SOC' : 'SOC Center'}</span>
-        </button>
-      </div>
+          {popupView === 'file' ? (
+            <div className="space-y-3">
+              {/* Direct Local File Dropzone inside Extension Popup */}
+              <label
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setFileDragActive(true);
+                }}
+                onDragLeave={() => setFileDragActive(false)}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  setFileDragActive(false);
+                  const dropped = e.dataTransfer.files?.[0];
+                  if (dropped) await inspectPickedFile(dropped);
+                }}
+                className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-5 cursor-pointer transition-colors text-center ${
+                  fileDragActive
+                    ? 'border-[#20CFFF] bg-[#20CFFF]/10'
+                    : 'border-[#8CA1BC]/30 bg-[#101B2B] hover:border-[#20CFFF]'
+                }`}
+              >
+                <Upload className="w-6 h-6 text-[#20CFFF]" />
+                <div className="font-semibold text-[#F2F6FC]">
+                  {fileBusy
+                    ? isAr
+                      ? 'جارٍ فحص التوقيع الثنائي وحساب SHA-256...'
+                      : 'Inspecting binary signature & SHA-256...'
+                    : isAr
+                      ? 'اسحب أي ملف هنا أو انقر لاختياره'
+                      : 'Drop any file here or click to inspect'}
+                </div>
+                <div className="text-[11px] text-[#8CA1BC]">
+                  {isAr
+                    ? 'فحص محلي 100%: يكشف الملفات التنفيذية المموهة (MZ/ELF/Mach-O) والامتدادات المزدوجة بدون رفع الملف'
+                    : '100% local inspection: catches disguised executables (MZ/ELF/Mach-O) & calculates SHA-256 without uploading'}
+                </div>
+                <input
+                  type="file"
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const picked = e.target.files?.[0];
+                    if (picked) await inspectPickedFile(picked);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              {inspectedFile && (
+                <div className="p-3.5 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/18 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {inspectedFile.signatureMismatch ||
+                      inspectedFile.doubleExtensionDetected ||
+                      inspectedFile.riskyExtension ? (
+                        <FileWarning className="w-4 h-4 text-[#FF4D65] shrink-0" />
+                      ) : (
+                        <FileCheck2 className="w-4 h-4 text-[#23D69A] shrink-0" />
+                      )}
+                      <span className="font-mono font-semibold text-[#F2F6FC] truncate" dir="ltr">
+                        {inspectedFile.filename}
+                      </span>
+                    </div>
+                    <RiskIndicator level={inspectedFile.riskLevel} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
+                    <div className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12">
+                      <div className="text-[10px] text-[#8CA1BC]">
+                        {isAr ? 'الحجم' : 'Size'}
+                      </div>
+                      <div className="text-[#F2F6FC] font-semibold mt-0.5">
+                        {(inspectedFile.sizeBytes / 1024).toFixed(1)} KB
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12">
+                      <div className="text-[10px] text-[#8CA1BC]">
+                        {isAr ? 'التوقيع الثنائي' : 'Binary Header'}
+                      </div>
+                      <div
+                        className={`font-semibold truncate mt-0.5 ${
+                          inspectedFile.signatureMismatch ? 'text-[#FF4D65]' : 'text-[#23D69A]'
+                        }`}
+                        title={inspectedFile.detectedSignature || 'Unknown / Plaintext'}
+                      >
+                        {inspectedFile.detectedSignature || (isAr ? 'غير ثنائي / نصي' : 'Plain / Unclassified')}
+                      </div>
+                    </div>
+                  </div>
+
+                  {inspectedFile.sha256 && (
+                    <div className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12 space-y-1.5">
+                      <div className="text-[10px] text-[#8CA1BC] font-mono break-all" dir="ltr">
+                        SHA-256: {inspectedFile.sha256}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!settings.externalThreatLookupsConsent || vtBusy}
+                        onClick={checkInspectedFileVt}
+                        className="w-full py-1.5 rounded border border-[#8CA1BC]/25 text-[11px] font-semibold text-[#20CFFF] hover:border-[#20CFFF] disabled:opacity-45"
+                      >
+                        {vtBusy
+                          ? isAr
+                            ? 'جارٍ الفحص في VirusTotal...'
+                            : 'Querying VirusTotal Hash...'
+                          : settings.externalThreatLookupsConsent
+                            ? isAr
+                              ? 'فحص بصمة SHA-256 عبر VirusTotal'
+                              : 'Verify SHA-256 on VirusTotal'
+                            : isAr
+                              ? 'فعّل الموافقة من الإعدادات لفحص VirusTotal'
+                              : 'Enable External Consent in Settings for VT'}
+                      </button>
+                    </div>
+                  )}
+
+                  {vtMessage && (
+                    <div className="text-[11px] font-mono text-[#20CFFF]">{vtMessage}</div>
+                  )}
+
+                  {inspectedFile.indicators.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-[#8CA1BC]/12">
+                      {inspectedFile.indicators.map((ind, idx) => (
+                        <div key={idx} className="flex items-start gap-1.5 text-[11px] text-[#FFB547]">
+                          <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+                          <span>{ind}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-[#8CA1BC] leading-relaxed">
+                    {inspectedFile.recommendedAction}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* URL Input & Deep Scan Action */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runDeepScan(activeUrl, true);
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={activeUrl}
+                  onChange={(e) => setActiveUrl(e.target.value)}
+                  placeholder="https://url-to-inspect.tld"
+                  dir="ltr"
+                  className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-lg bg-[#101B2B] border border-[#8CA1BC]/25 text-[#F2F6FC] focus:outline-none focus:border-[#20CFFF]"
+                />
+                <button
+                  type="submit"
+                  disabled={scanning}
+                  className="px-3 py-1.5 rounded-lg bg-[#20CFFF] text-[#080E18] text-xs font-semibold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  {scanning ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Search className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {scanning
+                      ? isAr
+                        ? 'جاري الفحص'
+                        : 'Scanning'
+                      : isAr
+                        ? 'فحص عميق'
+                        : 'Deep Scan'}
+                  </span>
+                </button>
+              </form>
+
+              {scanError && (
+                <div className="px-3 py-2 rounded-lg border border-[#FFB547]/30 bg-[#FFB547]/10 text-[11px] text-[#FFB547]">
+                  {scanError}
+                </div>
+              )}
+
+              {/* Active Site Risk % + Evidence + Toggleable Deep Scan Drawer */}
+              {scanResult ? (
+                <div className="p-3.5 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/16 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className="px-2.5 py-1 rounded-lg border font-mono text-sm font-extrabold tabular-nums shrink-0"
+                        style={{
+                          color: riskPctColor,
+                          borderColor: `${riskPctColor}55`,
+                          backgroundColor: `${riskPctColor}18`,
+                        }}
+                      >
+                        {scanResult.riskScore}%
+                      </div>
+                      <RiskIndicator level={scanResult.riskLevel} />
+                    </div>
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-[#8CA1BC] shrink-0">
+                      {isHttps ? (
+                        <Lock className="w-3 h-3 text-[#23D69A]" />
+                      ) : (
+                        <Unlock className="w-3 h-3 text-[#FFB547]" />
+                      )}
+                      <span>{isHttps ? 'HTTPS' : 'HTTP'}</span>
+                    </div>
+                  </div>
+
+                  {/* Risk Percentage Bar */}
+                  <div className="h-1.5 w-full rounded-full bg-[#080E18] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(4, Math.min(100, scanResult.riskScore))}%`,
+                        backgroundColor: riskPctColor,
+                      }}
+                    />
+                  </div>
+
+                  <div className="font-mono text-[11px] truncate text-[#F2F6FC]" dir="ltr">
+                    {scanResult.normalizedUrl}
+                  </div>
+                  <div className="text-[11px] text-[#8CA1BC] leading-relaxed">
+                    {scanResult.recommendedAction}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeepDetailsOpen((v) => !v)}
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-[#080E18] border border-[#8CA1BC]/20 hover:border-[#20CFFF] text-[11px] font-semibold text-[#20CFFF] flex items-center justify-between"
+                  >
+                    <span>
+                      {isAr
+                        ? `تفاصيل الفحص العميق (${scanResult.evidence.length} مؤشر · ${scanResult.providerSummaries.length} مزود)`
+                        : `Deep Scan Intelligence (${scanResult.evidence.length} indicator(s) · ${scanResult.providerSummaries.length} feeds)`}
+                    </span>
+                    {deepDetailsOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  {deepDetailsOpen && (
+                    <div className="space-y-2.5 pt-2 border-t border-[#8CA1BC]/15">
+                      {scanResult.websiteSignals && (
+                        <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
+                          <div className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12">
+                            Mixed HTTP: {scanResult.websiteSignals.mixedContentItems.length}
+                          </div>
+                          <div className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12">
+                            Insecure Forms: {scanResult.websiteSignals.insecureForms.length}
+                          </div>
+                          <div className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12">
+                            Suspicious Iframes: {scanResult.websiteSignals.suspiciousIframes.length}
+                          </div>
+                          <div className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12">
+                            3rd-Party Scripts: {scanResult.websiteSignals.thirdPartyScripts.length}
+                          </div>
+                        </div>
+                      )}
+
+                      {scanResult.evidence.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8CA1BC]">
+                            {isAr ? 'الأدلة المرصودة' : 'Observed Evidence'}
+                          </div>
+                          {scanResult.evidence.map((ev) => (
+                            <div
+                              key={ev.id}
+                              className="p-2 rounded bg-[#080E18] border border-[#8CA1BC]/12 space-y-0.5 text-[11px]"
+                            >
+                              <div className="flex items-start gap-1.5 text-[#F2F6FC] font-medium">
+                                <AlertTriangle className="w-3 h-3 text-[#FFB547] shrink-0 mt-0.5" />
+                                <span>{ev.title}</span>
+                              </div>
+                              <div className="text-[10px] text-[#8CA1BC] ps-4">{ev.observedFact}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {scanResult.providerSummaries.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8CA1BC]">
+                            {isAr ? 'حالة مزودي الاستخبارات' : 'Threat Intelligence Feeds'}
+                          </div>
+                          <div className="rounded bg-[#080E18] border border-[#8CA1BC]/12 divide-y divide-[#8CA1BC]/10">
+                            {scanResult.providerSummaries.map((p) => (
+                              <div
+                                key={p.provider}
+                                className="px-2 py-1.5 flex items-center justify-between gap-2 text-[10px]"
+                              >
+                                <span className="text-[#F2F6FC] font-semibold truncate">{p.name}</span>
+                                <span className="font-mono text-[#8CA1BC] truncate max-w-[175px]">
+                                  {p.status === 'ok' ? p.verdict : p.status.replace(/_/g, ' ')}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 text-[11px] text-[#8CA1BC]">
+                  {isAr
+                    ? 'افتح أي موقع ويب أو أدخل رابطاً أعلاه لبدء الفحص الفوري.'
+                    : 'Open any website or enter a URL above to inspect threats and page signals.'}
+                </div>
+              )}
+
+              {/* Real Privacy Shield Active Site Summary */}
+              {privacyReport && (
+                <div className="p-3 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <EyeOff className="w-4 h-4 text-[#20CFFF] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#F2F6FC] truncate">
+                        {privacyReport.siteDomain}
+                      </div>
+                      <div className="text-[11px] text-[#8CA1BC] font-mono">
+                        {isAr
+                          ? `${privacyReport.blockedRequests} متتبع محظور · ${privacyReport.trackers.length} نطاق طرف ثالث`
+                          : `${privacyReport.blockedRequests} blocked · ${privacyReport.trackers.length} 3rd-party`}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={toggleSiteTrackerException}
+                    className="px-2.5 py-1 rounded border border-[#8CA1BC]/25 text-[11px] font-medium hover:border-[#20CFFF] shrink-0"
+                  >
+                    {siteExceptionActive
+                      ? isAr
+                        ? 'تفعيل الحظر'
+                        : 'Re-Enable'
+                      : isAr
+                        ? 'استثناء الموقع'
+                        : 'Trust Site'}
+                  </button>
+                </div>
+              )}
+
+              {/* Latest Inspected Download */}
+              {latestDownload && (
+                <button
+                  type="button"
+                  onClick={() => setPopupView('file')}
+                  className="w-full px-3 py-2 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/15 hover:border-[#20CFFF] flex items-center justify-between gap-2 text-[11px] text-start"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Download className="w-3.5 h-3.5 text-[#20CFFF] shrink-0" />
+                    <span className="truncate font-mono text-[#F2F6FC]" dir="ltr">
+                      {latestDownload.filename}
+                    </span>
+                  </div>
+                  <RiskIndicator level={latestDownload.riskLevel} />
+                </button>
+              )}
+
+              {/* Quick Protection Switches */}
+              <div className="divide-y divide-[#8CA1BC]/12 rounded-xl border border-[#8CA1BC]/15 bg-[#101B2B]">
+                {[
+                  {
+                    key: 'realTimeProtection' as const,
+                    label: isAr ? 'الحماية الفورية للمواقع' : 'Real-Time Web Guard',
+                  },
+                  {
+                    key: 'downloadProtection' as const,
+                    label: isAr ? 'حماية التحميلات' : 'Download Guard',
+                  },
+                  {
+                    key: 'trackerProtection' as const,
+                    label: isAr ? 'حجب المتتبعات بالشبكة' : 'Network Tracker Shield',
+                  },
+                ].map((item) => (
+                  <div key={item.key} className="flex items-center justify-between px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#20CFFF]" />
+                      {item.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleProtection(item.key)}
+                      className={`font-mono text-[11px] font-semibold ${
+                        settings[item.key] ? 'text-[#23D69A]' : 'text-[#8CA1BC]'
+                      }`}
+                    >
+                      {settings[item.key] ? (isAr ? 'مفعّل' : 'ACTIVE') : isAr ? 'متوقف' : 'PAUSED'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* Direct Action Shortcuts */}
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                openDashboard(`#nav=url_forensics&url=${encodeURIComponent(activeUrl)}`)
+              }
+              className="px-2 py-2 rounded-lg border border-[#8CA1BC]/25 bg-[#101B2B] hover:border-[#20CFFF] text-[11px] font-medium inline-flex items-center justify-center gap-1"
+            >
+              <FileSearch className="w-3.5 h-3.5 text-[#20CFFF] shrink-0" />
+              <span className="truncate">{isAr ? 'التحقيق' : 'Forensics'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openDashboard('#nav=soc_command_center')}
+              className="px-2 py-2 rounded-lg border border-[#8CA1BC]/25 bg-[#101B2B] hover:border-[#D4AF37] text-[11px] font-medium inline-flex items-center justify-center gap-1"
+            >
+              <Activity className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+              <span className="truncate">{isAr ? 'SOC' : 'SOC'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openDashboard('#nav=developer_github')}
+              className="px-2 py-2 rounded-lg border border-[#8CA1BC]/25 bg-[#101B2B] hover:border-[#20CFFF] text-[11px] font-medium inline-flex items-center justify-center gap-1"
+            >
+              <GitHubIcon className="w-3.5 h-3.5 text-[#20CFFF] shrink-0" />
+              <span className="truncate">GitHub</span>
+            </button>
+          </div>
         </>
       )}
 

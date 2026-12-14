@@ -3,7 +3,6 @@ import {
   Activity,
   Archive,
   Bot,
-  Code2,
   Download,
   EyeOff,
   FileSearch,
@@ -16,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { ExtensionPopupPreview } from './components/ExtensionPopupPreview';
+import { GitHubIcon } from './components/GitHubIcon';
 import { SentinelLogo } from './components/SentinelLogo';
 import { TRANSLATIONS } from './locales/translations';
 import { ControlCenterView } from './pages/ControlCenterView';
@@ -75,7 +75,7 @@ const NAV_ITEMS: Array<{
   { id: 'soc_command_center', Icon: Activity },
   { id: 'security_archive', Icon: Archive },
   { id: 'settings', Icon: SettingsIcon },
-  { id: 'developer_github', Icon: Code2 },
+  { id: 'developer_github', Icon: GitHubIcon },
 ];
 
 export default function App() {
@@ -482,10 +482,20 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 dark:border-[#8CA1BC]/15 text-[11px] text-slate-500 dark:text-[#8CA1BC] space-y-0.5">
-          <div className="font-semibold text-slate-800 dark:text-[#F2F6FC]">SENTINEL X SECURITY</div>
-          <div>By {t.developer}</div>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveNav('developer_github');
+            setMobileMenuOpen(false);
+          }}
+          className="w-full p-4 border-t border-slate-200 dark:border-[#8CA1BC]/15 text-[11px] text-slate-500 dark:text-[#8CA1BC] hover:bg-slate-100 dark:hover:bg-[#15243A] transition-colors flex items-center justify-between gap-2 text-start"
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className="font-semibold text-slate-800 dark:text-[#F2F6FC] truncate">SENTINEL X SECURITY</div>
+            <div className="truncate">By {t.developer}</div>
+          </div>
+          <GitHubIcon className="w-5 h-5 shrink-0 text-slate-700 dark:text-[#20CFFF]" />
+        </button>
       </aside>
 
       {/* Main Content Shell */}
@@ -531,8 +541,22 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="shrink-0">
+          {/* Zone 3: Developer GitHub Portal + Primary Action */}
+          <div className="shrink-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveNav('developer_github')}
+              title={t.nav.developer_github}
+              aria-label={t.nav.developer_github}
+              className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                activeNav === 'developer_github'
+                  ? 'border-[#0099C7] dark:border-[#20CFFF] bg-[#0099C7]/12 dark:bg-[#20CFFF]/15 text-[#0099C7] dark:text-[#20CFFF]'
+                  : 'border-slate-300 dark:border-[#8CA1BC]/25 bg-slate-50 dark:bg-[#15243A] text-slate-800 dark:text-[#F2F6FC] hover:border-[#20CFFF]'
+              }`}
+            >
+              <GitHubIcon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.nav.developer_github}</span>
+            </button>
             <button
               type="button"
               onClick={() => setPopupOpen(true)}

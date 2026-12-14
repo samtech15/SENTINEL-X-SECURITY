@@ -124,18 +124,22 @@ async function recordSocAndAlerts(scan: SecurityScanResult, notifyEnabled: boole
   }
 }
 
-function badgeForRisk(level: SecurityScanResult['riskLevel']): { text: string; color: string } {
+function badgeForRisk(
+  level: SecurityScanResult['riskLevel'],
+  riskScore: number
+): { text: string; color: string } {
+  const pct = `${Math.max(0, Math.min(100, Math.round(riskScore)))}%`;
   switch (level) {
     case 'CRITICAL_RISK':
-      return { text: 'CRIT', color: '#FF4D65' };
+      return { text: pct, color: '#FF4D65' };
     case 'HIGH_RISK':
-      return { text: 'HIGH', color: '#FF4D65' };
+      return { text: pct, color: '#FF4D65' };
     case 'MEDIUM_RISK':
-      return { text: 'MED', color: '#FFB547' };
+      return { text: pct, color: '#FFB547' };
     case 'LOW_RISK':
-      return { text: 'LOW', color: '#20CFFF' };
+      return { text: pct, color: '#20CFFF' };
     default:
-      return { text: 'OK', color: '#23D69A' };
+      return { text: pct, color: '#23D69A' };
   }
 }
 
@@ -164,6 +168,10 @@ async function evaluateTabUrl(
     try {
       await chrome.action.setBadgeText({ tabId, text: 'OFF' });
       await chrome.action.setBadgeBackgroundColor({ tabId, color: '#475569' });
+      await chrome.action.setTitle({
+        tabId,
+        title: 'SENTINEL X SECURITY — Extension Turned Off (Standby)',
+      });
     } catch {
       // Ignore closed tab
     }
@@ -210,10 +218,14 @@ async function evaluateTabUrl(
   await saveTabScan(tabId, scan);
   await recordSocAndAlerts(scan, settings.notificationsEnabled, settings.notifyCriticalOnly);
 
-  const badge = badgeForRisk(scan.riskLevel);
+  const badge = badgeForRisk(scan.riskLevel, scan.riskScore);
   try {
     await chrome.action.setBadgeText({ tabId, text: badge.text });
     await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
+    await chrome.action.setTitle({
+      tabId,
+      title: `SENTINEL X: ${scan.riskScore}% Risk (${scan.riskLevel.replace('_', ' ')}) · ${scan.evidence.length} indicator(s)`,
+    });
   } catch {
     // Tab may have closed mid-scan
   }
@@ -433,9 +445,44 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabUrl = sender.tab.url;
 
     (async () => {
+      const settings = await loadSettings();
       const scan = await evaluateTabUrl(tabId, tabUrl, signals, false);
-      const privacyReport = await persistPrivacyForTab(tabUrl, thirdPartyHosts ?? []);
-      sendResponse({ ok: true, scan, privacyReport });
+      const privacyReport = settings.extensionEnabled
+        ? await persistPrivacyForTab(tabUrl, thirdPartyHosts ?? [])
+        : null;
+      sendResponse({
+        ok: true,
+        scan,
+        privacyReport,
+        extensionEnabled: settings.extensionEnabled,
+        showOnPageHud: settings.extensionEnabled && settings.realTimeProtection,
+        language: settings.language,
+      });
+    })();
+    return true;
+  }
+
+  if (message?.type === 'SCAN_ACTIVE_TAB_DEEP' && sender.tab?.id !== undefined && sender.tab.url) {
+    const { signals, thirdPartyHosts } = message as {
+      signals?: WebsiteSignals;
+      thirdPartyHosts?: string[];
+    };
+    const tabId = sender.tab.id;
+    const tabUrl = sender.tab.url;
+
+    (async () => {
+      const settings = await loadSettings();
+      const scan = await evaluateTabUrl(tabId, tabUrl, signals, true);
+      const privacyReport = settings.extensionEnabled
+        ? await persistPrivacyForTab(tabUrl, thirdPartyHosts ?? [])
+        : null;
+      sendResponse({
+        ok: Boolean(scan),
+        scan,
+        privacyReport,
+        extensionEnabled: settings.extensionEnabled,
+        language: settings.language,
+      });
     })();
     return true;
   }
@@ -500,8 +547,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 try {
                   await chrome.action.setBadgeText({ tabId: t.id!, text: 'OFF' });
                   await chrome.action.setBadgeBackgroundColor({ tabId: t.id!, color: '#475569' });
+                  await chrome.action.setTitle({
+                    tabId: t.id!,
+                    title: 'SENTINEL X SECURITY — Extension Turned Off (Standby)',
+                  });
+                  await chrome.tabs.sendMessage(t.id!, {
+                    type: 'EXTENSION_POWER_CHANGED',
+                    enabled: false,
+                  });
                 } catch {
-                  // Ignore
+                  // Ignore closed/protected tabs
                 }
               })
           );
@@ -520,6 +575,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               // Ignore pages without content script
             }
             activeScan = await evaluateTabUrl(activeTab.id, activeTab.url, signals, false);
+            try {
+              await chrome.tabs.sendMessage(activeTab.id, {
+                type: 'EXTENSION_POWER_CHANGED',
+                enabled: true,
+                scan: activeScan,
+              });
+            } catch {
+              // Ignore
+            }
           }
           sendResponse({ ok: true, enabled: true, scan: activeScan });
         }

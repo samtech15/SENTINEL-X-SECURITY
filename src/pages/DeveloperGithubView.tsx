@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Code2,
   ExternalLink,
   GitBranch,
   GitFork,
@@ -11,6 +10,7 @@ import {
   Star,
   Terminal,
 } from 'lucide-react';
+import { GitHubIcon } from '../components/GitHubIcon';
 import { SentinelLogo } from '../components/SentinelLogo';
 import type { TranslationBundle } from '../locales/translations';
 import type { AppLanguage, AppTheme } from '../types/security';
@@ -224,8 +224,8 @@ export const DeveloperGithubView: React.FC<DeveloperGithubViewProps> = ({
               rel="noopener noreferrer"
               className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#8CA1BC]/25 text-xs font-semibold text-slate-800 dark:text-[#F2F6FC] hover:border-[#20CFFF] inline-flex items-center gap-2 whitespace-nowrap"
             >
-              <Code2 className="w-4 h-4 text-[#0099C7] dark:text-[#20CFFF]" />
-              <span>{isAr ? 'حساب GitHub' : 'GitHub Profile'}</span>
+              <GitHubIcon className="w-4 h-4 text-slate-900 dark:text-[#20CFFF]" />
+              <span>{isAr ? 'حساب المطور على GitHub' : 'GitHub Profile'}</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
             <a
@@ -234,8 +234,8 @@ export const DeveloperGithubView: React.FC<DeveloperGithubViewProps> = ({
               rel="noopener noreferrer"
               className="px-4 py-2 rounded-lg bg-[#0099C7] dark:bg-[#20CFFF] text-white dark:text-[#080E18] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2 whitespace-nowrap"
             >
-              <GitBranch className="w-4 h-4" />
-              <span>{isAr ? 'مستودع المشروع' : 'GitHub Repository'}</span>
+              <GitHubIcon className="w-4 h-4" />
+              <span>{isAr ? 'دخول المشروع على GitHub' : 'Open Project on GitHub'}</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
