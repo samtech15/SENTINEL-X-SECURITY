@@ -1,7 +1,9 @@
 {
-  "name": "react-example",
+  "name": "sentinel-x-security",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.1.0",
+  "author": "SamAbdennourTECH",
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

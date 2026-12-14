@@ -334,7 +334,7 @@ export const DeveloperGithubView: React.FC<DeveloperGithubViewProps> = ({
                   <span>License / Branch</span>
                 </div>
                 <div className="font-mono text-sm font-semibold text-slate-900 dark:text-[#F2F6FC] mt-2">
-                  {repoInfo.license?.spdx_id || 'Apache-2.0'} · {repoInfo.default_branch}
+                  {repoInfo.license?.spdx_id || 'Proprietary'} · {repoInfo.default_branch}
                 </div>
               </div>
             </div>

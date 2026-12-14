@@ -15,6 +15,8 @@ export default defineConfig({
   build: {
     outDir: 'dist-extension',
     emptyOutDir: true,
+    sourcemap: false,
+    minify: 'esbuild',
     rollupOptions: {
       input: {
         index: path.resolve(__dirname, 'index.html'),
