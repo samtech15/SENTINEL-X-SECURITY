@@ -81,7 +81,12 @@ async function saveTabScan(tabId: number, result: SecurityScanResult): Promise<v
   await putRecord('scan_history', result as unknown as Record<string, unknown>);
 }
 
-async function recordSocAndAlerts(scan: SecurityScanResult, notifyEnabled: boolean, notifyCriticalOnly: boolean): Promise<void> {
+async function recordSocAndAlerts(
+  scan: SecurityScanResult,
+  notifyEnabled: boolean,
+  notifyCriticalOnly: boolean,
+  notifySilent: boolean
+): Promise<void> {
   const existingEvents = await getAllRecords<SocSecurityEvent>('soc_events');
   const socEvent = buildSocEventFromScan(scan, existingEvents);
   if (socEvent) {
@@ -120,6 +125,7 @@ async function recordSocAndAlerts(scan: SecurityScanResult, notifyEnabled: boole
       iconUrl: 'icons/icon-128.png',
       title: `SENTINEL X: ${scan.riskLevel.replace('_', ' ')}`,
       message: `${scan.domain} — ${scan.recommendedAction}`,
+      silent: notifySilent,
     });
   }
 }
@@ -216,7 +222,12 @@ async function evaluateTabUrl(
   });
 
   await saveTabScan(tabId, scan);
-  await recordSocAndAlerts(scan, settings.notificationsEnabled, settings.notifyCriticalOnly);
+  await recordSocAndAlerts(
+    scan,
+    settings.notificationsEnabled,
+    settings.notifyCriticalOnly,
+    settings.notificationsSilent
+  );
 
   const badge = badgeForRisk(scan.riskLevel, scan.riskScore);
   try {
@@ -277,6 +288,7 @@ async function handleDownloadInspection(item: chrome.downloads.DownloadItem): Pr
       iconUrl: 'icons/icon-128.png',
       title: 'SENTINEL X Download Warning',
       message: `${record.filename}: ${record.indicators[0] ?? record.recommendedAction}`,
+      silent: settings.notificationsSilent,
     });
   }
 }
@@ -357,19 +369,57 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (tab?.id !== undefined) {
     await saveTabScan(tab.id, scan);
   }
-  await recordSocAndAlerts(scan, settings.notificationsEnabled, settings.notifyCriticalOnly);
+  await recordSocAndAlerts(
+    scan,
+    settings.notificationsEnabled,
+    settings.notifyCriticalOnly,
+    settings.notificationsSilent
+  );
 
   chrome.notifications.create(`sx-ctx-${Date.now()}`, {
     type: 'basic',
     iconUrl: 'icons/icon-128.png',
     title: `SENTINEL X Scan: ${scan.riskLevel.replace('_', ' ')}`,
     message: `${scan.domain} (Risk Index ${scan.riskScore}/100): ${scan.recommendedAction}`,
+    silent: settings.notificationsSilent,
   });
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && tab.url) {
     void evaluateTabUrl(tabId, tab.url);
+  }
+});
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
+      return;
+    }
+    const settings = await loadSettings();
+    if (!settings.extensionEnabled) {
+      await chrome.action.setBadgeText({ tabId, text: 'OFF' });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#475569' });
+      return;
+    }
+    const existing = (await chrome.storage.local.get(TAB_SCAN_CACHE_KEY))[TAB_SCAN_CACHE_KEY] as
+      | Record<string, SecurityScanResult>
+      | undefined;
+    const cached = existing?.[String(tabId)];
+    if (cached && cached.target === tab.url) {
+      const badge = badgeForRisk(cached.riskLevel, cached.riskScore);
+      await chrome.action.setBadgeText({ tabId, text: badge.text });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
+      await chrome.action.setTitle({
+        tabId,
+        title: `SENTINEL X: ${cached.riskScore}% Risk (${cached.riskLevel.replace('_', ' ')}) · ${cached.evidence.length} indicator(s)`,
+      });
+    } else {
+      void evaluateTabUrl(tabId, tab.url);
+    }
+  } catch {
+    // Ignore restricted/closed tab
   }
 });
 

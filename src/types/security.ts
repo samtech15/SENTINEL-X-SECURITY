@@ -344,6 +344,7 @@ export interface SentinelSettings {
   externalThreatLookupsConsent: boolean;
   notificationsEnabled: boolean;
   notifyCriticalOnly: boolean;
+  notificationsSilent: boolean;
   scanSensitivity: ScanSensitivity;
   retentionDays: number;
   language: AppLanguage;

@@ -17,6 +17,8 @@ import {
   ShieldCheck,
   Unlock,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { GitHubIcon } from '../components/GitHubIcon';
 import { RiskIndicator } from '../components/RiskIndicator';
@@ -116,7 +118,7 @@ export const PopupApp: React.FC = () => {
               // ignore
             }
 
-            if (tab?.id !== undefined && tabScans?.[String(tab.id)]) {
+            if (tab?.id !== undefined && tabScans?.[String(tab.id)]?.target === tabUrl) {
               setScanResult(tabScans[String(tab.id)]);
             } else {
               const localScan = correlateThreatIntelligence({
@@ -127,6 +129,20 @@ export const PopupApp: React.FC = () => {
                 externalProviders: [],
               });
               setScanResult(localScan);
+
+              if (tab?.id !== undefined && s.extensionEnabled && chrome.runtime?.sendMessage) {
+                chrome.runtime.sendMessage(
+                  { type: 'SCAN_TAB_NOW', tabId: tab.id, url: tabUrl, deepRemote: false },
+                  (resp) => {
+                    if (!chrome.runtime.lastError && resp?.scan) {
+                      setScanResult(resp.scan as SecurityScanResult);
+                      if (resp.privacyReport) {
+                        setPrivacyReport(resp.privacyReport as PrivacySiteReport);
+                      }
+                    }
+                  }
+                );
+              }
             }
           }
         });
@@ -293,6 +309,12 @@ export const PopupApp: React.FC = () => {
         void chrome.runtime.lastError;
       });
     }
+  };
+
+  const toggleNotificationSound = async () => {
+    const next = { ...settings, notificationsSilent: !settings.notificationsSilent };
+    setSettings(next);
+    await saveSettings(next);
   };
 
   const toggleSiteTrackerException = async () => {
@@ -590,13 +612,7 @@ export const PopupApp: React.FC = () => {
                     <Search className="w-3.5 h-3.5" />
                   )}
                   <span>
-                    {scanning
-                      ? isAr
-                        ? 'جاري الفحص'
-                        : 'Scanning'
-                      : isAr
-                        ? 'فحص عميق'
-                        : 'Deep Scan'}
+                    {scanning ? (isAr ? 'جاري الفحص...' : 'Scanning...') : 'Deep Scan'}
                   </span>
                 </button>
               </form>
@@ -613,14 +629,17 @@ export const PopupApp: React.FC = () => {
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className="px-2.5 py-1 rounded-lg border font-mono text-sm font-extrabold tabular-nums shrink-0"
+                        className="px-2.5 py-1 rounded-lg border font-mono text-base font-extrabold tabular-nums shrink-0 inline-flex items-baseline gap-1.5"
                         style={{
                           color: riskPctColor,
                           borderColor: `${riskPctColor}55`,
                           backgroundColor: `${riskPctColor}18`,
                         }}
                       >
-                        {scanResult.riskScore}%
+                        <span>{scanResult.riskScore}%</span>
+                        <span className="text-[10px] font-semibold opacity-90">
+                          {isAr ? 'معدل الخطورة' : 'Risk'}
+                        </span>
                       </div>
                       <RiskIndicator level={scanResult.riskLevel} />
                     </div>
@@ -820,6 +839,33 @@ export const PopupApp: React.FC = () => {
                     </button>
                   </div>
                 ))}
+                <div className="flex items-center justify-between px-3 py-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    {settings.notificationsSilent ? (
+                      <VolumeX className="w-3.5 h-3.5 text-[#FFB547]" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-[#20CFFF]" />
+                    )}
+                    {isAr ? 'صوت الإشعارات' : 'Notification Sound'}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!settings.notificationsSilent}
+                    onClick={toggleNotificationSound}
+                    className={`font-mono text-[11px] font-semibold ${
+                      settings.notificationsSilent ? 'text-[#FFB547]' : 'text-[#23D69A]'
+                    }`}
+                  >
+                    {settings.notificationsSilent
+                      ? isAr
+                        ? 'مكتوم'
+                        : 'MUTED'
+                      : isAr
+                        ? 'مفعّل'
+                        : 'NORMAL'}
+                  </button>
+                </div>
               </div>
             </>
           )}

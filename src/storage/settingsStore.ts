@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS: SentinelSettings = {
   externalThreatLookupsConsent: false,
   notificationsEnabled: true,
   notifyCriticalOnly: false,
+  notificationsSilent: false,
   scanSensitivity: 'balanced',
   retentionDays: 30,
   language: 'en',
