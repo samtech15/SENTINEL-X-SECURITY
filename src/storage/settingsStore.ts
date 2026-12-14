@@ -18,6 +18,7 @@ export const DEFAULT_ENABLED_PROVIDERS: Record<ProviderId, boolean> = {
 };
 
 export const DEFAULT_SETTINGS: SentinelSettings = {
+  extensionEnabled: true,
   realTimeProtection: true,
   downloadProtection: true,
   trackerProtection: true,

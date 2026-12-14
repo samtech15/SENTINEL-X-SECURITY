@@ -5,7 +5,7 @@ import { extractDomainParts } from '../scanners/urlIntelligence';
 import { buildNotification, buildSocEventFromScan, createAuditEntry } from '../security/socManager';
 import { apiScanUrl } from '../services/apiClient';
 import { getAllRecords, putRecord } from '../storage/indexedDb';
-import { loadSettings } from '../storage/settingsStore';
+import { loadSettings, saveSettings } from '../storage/settingsStore';
 import type {
   DownloadInspectionRecord,
   PrivacySiteReport,
@@ -33,7 +33,7 @@ async function syncDeclarativeTrackerRules(): Promise<void> {
     const existing = await chrome.declarativeNetRequest.getDynamicRules();
     const removeRuleIds = existing.map((r) => r.id);
 
-    if (!settings.trackerProtection) {
+    if (!settings.extensionEnabled || !settings.trackerProtection) {
       if (removeRuleIds.length > 0) {
         await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
       }
@@ -160,6 +160,15 @@ async function evaluateTabUrl(
     return null;
   }
   const settings = await loadSettings();
+  if (!settings.extensionEnabled) {
+    try {
+      await chrome.action.setBadgeText({ tabId, text: 'OFF' });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#475569' });
+    } catch {
+      // Ignore closed tab
+    }
+    return null;
+  }
   if (!settings.realTimeProtection && !forceDeepRemote) return null;
 
   let externalProviders: ExternalProviderHit[] = [];
@@ -214,7 +223,7 @@ async function evaluateTabUrl(
 
 async function handleDownloadInspection(item: chrome.downloads.DownloadItem): Promise<void> {
   const settings = await loadSettings();
-  if (!settings.downloadProtection) return;
+  if (!settings.extensionEnabled || !settings.downloadProtection) return;
 
   const resolvedFilename = item.filename || item.url;
   if (!resolvedFilename) return;
@@ -306,6 +315,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const target = info.menuItemId === CONTEXT_MENU_SCAN_LINK ? info.linkUrl : info.pageUrl;
   if (!target) return;
   const settings = await loadSettings();
+  if (!settings.extensionEnabled) return;
 
   let externalProviders: ExternalProviderHit[] = [];
   if (settings.externalThreatLookupsConsent) {
@@ -396,7 +406,7 @@ async function persistPrivacyForTab(
       siteDomain,
       thirdPartyHosts,
       trackerExceptions: settings.trackerExceptions,
-      trackerProtectionEnabled: settings.trackerProtection,
+      trackerProtectionEnabled: settings.extensionEnabled && settings.trackerProtection,
       thirdPartyCookiesCount: cookieCount,
     });
 
@@ -460,6 +470,62 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       await syncDeclarativeTrackerRules();
       sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
+  if (message?.type === 'SET_EXTENSION_POWER') {
+    const { enabled } = message as { enabled: boolean };
+    (async () => {
+      const current = await loadSettings();
+      const updated = { ...current, extensionEnabled: Boolean(enabled) };
+      await saveSettings(updated);
+      await syncDeclarativeTrackerRules();
+
+      const audit = createAuditEntry({
+        action: 'CONFIG_CHANGED',
+        summary: enabled
+          ? 'Master extension protection turned ON by user.'
+          : 'Master extension protection turned OFF (Standby) by user.',
+      });
+      await putRecord('audit_trail', audit as unknown as Record<string, unknown>);
+
+      try {
+        const tabs = await chrome.tabs.query({});
+        if (!enabled) {
+          await Promise.all(
+            tabs
+              .filter((t) => t.id !== undefined)
+              .map(async (t) => {
+                try {
+                  await chrome.action.setBadgeText({ tabId: t.id!, text: 'OFF' });
+                  await chrome.action.setBadgeBackgroundColor({ tabId: t.id!, color: '#475569' });
+                } catch {
+                  // Ignore
+                }
+              })
+          );
+          sendResponse({ ok: true, enabled: false, scan: null });
+        } else {
+          const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          let activeScan: SecurityScanResult | null = null;
+          if (activeTab?.id !== undefined && activeTab.url) {
+            let signals: WebsiteSignals | undefined;
+            try {
+              const livePage = (await chrome.tabs.sendMessage(activeTab.id, {
+                type: 'REQUEST_PAGE_SIGNALS',
+              })) as { signals?: WebsiteSignals } | undefined;
+              signals = livePage?.signals;
+            } catch {
+              // Ignore pages without content script
+            }
+            activeScan = await evaluateTabUrl(activeTab.id, activeTab.url, signals, false);
+          }
+          sendResponse({ ok: true, enabled: true, scan: activeScan });
+        }
+      } catch {
+        sendResponse({ ok: true, enabled: Boolean(enabled), scan: null });
+      }
     })();
     return true;
   }

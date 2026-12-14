@@ -332,6 +332,7 @@ export type AppTheme = 'dark' | 'light';
 export type ScanSensitivity = 'balanced' | 'strict' | 'paranoid';
 
 export interface SentinelSettings {
+  extensionEnabled: boolean;
   realTimeProtection: boolean;
   downloadProtection: boolean;
   trackerProtection: boolean;
@@ -361,7 +362,8 @@ export type NavSection =
   | 'sentinel_ai'
   | 'soc_command_center'
   | 'security_archive'
-  | 'settings';
+  | 'settings'
+  | 'developer_github';
 
 export interface ServiceConfigAuditItem {
   id: string;

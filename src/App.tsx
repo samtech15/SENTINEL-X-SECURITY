@@ -3,6 +3,7 @@ import {
   Activity,
   Archive,
   Bot,
+  Code2,
   Download,
   EyeOff,
   FileSearch,
@@ -18,6 +19,7 @@ import { ExtensionPopupPreview } from './components/ExtensionPopupPreview';
 import { SentinelLogo } from './components/SentinelLogo';
 import { TRANSLATIONS } from './locales/translations';
 import { ControlCenterView } from './pages/ControlCenterView';
+import { DeveloperGithubView } from './pages/DeveloperGithubView';
 import { DownloadGuardView } from './pages/DownloadGuardView';
 import { ForensicsLabView } from './pages/ForensicsLabView';
 import { PrivacyShieldView } from './pages/PrivacyShieldView';
@@ -73,6 +75,7 @@ const NAV_ITEMS: Array<{
   { id: 'soc_command_center', Icon: Activity },
   { id: 'security_archive', Icon: Archive },
   { id: 'settings', Icon: SettingsIcon },
+  { id: 'developer_github', Icon: Code2 },
 ];
 
 export default function App() {
@@ -422,6 +425,7 @@ export default function App() {
     soc_command_center: t.sections.socSubtitle,
     security_archive: t.sections.archiveSubtitle,
     settings: t.sections.settingsSubtitle,
+    developer_github: t.sections.developerGithubSubtitle,
   };
 
   return (
@@ -703,6 +707,10 @@ export default function App() {
               }}
               onPurgeExpired={() => purgeExpiredRecords(settings.retentionDays)}
             />
+          )}
+
+          {activeNav === 'developer_github' && (
+            <DeveloperGithubView t={t} language={settings.language} theme={settings.theme} />
           )}
         </main>
       </div>

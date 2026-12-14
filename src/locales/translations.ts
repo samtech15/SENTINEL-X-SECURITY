@@ -43,6 +43,7 @@ export interface TranslationBundle {
     socSubtitle: string;
     archiveSubtitle: string;
     settingsSubtitle: string;
+    developerGithubSubtitle: string;
   };
 }
 
@@ -62,6 +63,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       soc_command_center: 'SOC Command Center',
       security_archive: 'Security Archive',
       settings: 'Settings',
+      developer_github: 'Developer & GitHub',
     },
     riskLevels: {
       SAFE_SIGNALS: 'Safe Signals (No Known Indicators)',
@@ -112,6 +114,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       socSubtitle: 'Security Operations Center event triage, analytics, notification center, and local audit trail.',
       archiveSubtitle: 'IndexedDB-backed scan history, download logs, privacy reports, and blocked/whitelisted domains.',
       settingsSubtitle: 'Protection modules, sensitivity, privacy consent, localization, and provider health.',
+      developerGithubSubtitle: 'Creator profile, live GitHub repository integration, architecture stack, and Manifest V3 transparency.',
     },
   },
   fr: {
@@ -129,6 +132,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       soc_command_center: 'Centre SOC',
       security_archive: 'Archives Sécurité',
       settings: 'Paramètres',
+      developer_github: 'Développeur & GitHub',
     },
     riskLevels: {
       SAFE_SIGNALS: 'Signaux Sûrs (Aucun Indicateur Connu)',
@@ -179,6 +183,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       socSubtitle: 'Triage des événements SOC, analytique réelle, notifications et piste d’audit locale.',
       archiveSubtitle: 'Historique IndexedDB des analyses, téléchargements, confidentialité et listes de domaines.',
       settingsSubtitle: 'Modules de protection, sensibilité, consentement, langues et état des fournisseurs.',
+      developerGithubSubtitle: 'Profil du créateur, dépôt GitHub en direct, architecture logicielle et transparence Manifest V3.',
     },
   },
   ar: {
@@ -196,6 +201,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       soc_command_center: 'مركز عمليات SOC',
       security_archive: 'الأرشيف الأمني',
       settings: 'الإعدادات',
+      developer_github: 'المطور و GitHub',
     },
     riskLevels: {
       SAFE_SIGNALS: 'مؤشرات آمنة (لا توجد مؤشرات معروفة)',
@@ -246,6 +252,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       socSubtitle: 'إدارة حوادث مركز العمليات الأمنية، الإحصاءات الفعلية، التنبيهات وسجل التدقيق.',
       archiveSubtitle: 'سجل IndexedDB للفحوصات والتنزيلات وتقارير الخصوصية والنطاقات المحظورة.',
       settingsSubtitle: 'إعدادات الحماية، الحساسية، موافقات الخصوصية، اللغة وحالة المزودين.',
+      developerGithubSubtitle: 'ملف المطور SamAbdennourTECH، ربط مستودع GitHub الحي، المعمارية التقنية وشفافية أذونات الإضافة.',
     },
   },
 };

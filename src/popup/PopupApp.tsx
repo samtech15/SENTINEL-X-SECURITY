@@ -7,6 +7,7 @@ import {
   EyeOff,
   FileSearch,
   Lock,
+  Power,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -170,6 +171,31 @@ export const PopupApp: React.FC = () => {
     }
   };
 
+  const toggleExtensionPower = async () => {
+    const nextEnabled = !settings.extensionEnabled;
+    const next = { ...settings, extensionEnabled: nextEnabled };
+    setSettings(next);
+    await saveSettings(next);
+
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      const resp = await new Promise<{ scan?: SecurityScanResult | null }>((resolve) => {
+        chrome.runtime.sendMessage(
+          { type: 'SET_EXTENSION_POWER', enabled: nextEnabled },
+          (res) => {
+            if (chrome.runtime.lastError) {
+              resolve({});
+              return;
+            }
+            resolve(res || {});
+          }
+        );
+      });
+      if (nextEnabled && resp.scan) {
+        setScanResult(resp.scan);
+      }
+    }
+  };
+
   const toggleProtection = async (key: 'realTimeProtection' | 'downloadProtection' | 'trackerProtection') => {
     const next = { ...settings, [key]: !settings[key] };
     setSettings(next);
@@ -221,15 +247,67 @@ export const PopupApp: React.FC = () => {
             <div className="text-[10px] text-[#D4AF37] font-semibold truncate">{t.tagline}</div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => openDashboard()}
-          className="px-2.5 py-1.5 rounded-lg bg-[#101B2B] border border-[#8CA1BC]/25 text-[11px] font-medium inline-flex items-center gap-1 hover:border-[#20CFFF] shrink-0"
-        >
-          <span>{isAr ? 'لوحة التحكم' : 'Dashboard'}</span>
-          <ExternalLink className="w-3 h-3 text-[#20CFFF]" />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleExtensionPower}
+            role="switch"
+            aria-checked={settings.extensionEnabled}
+            title={
+              settings.extensionEnabled
+                ? isAr
+                  ? 'إطفاء الإضافة'
+                  : 'Turn Off Extension'
+                : isAr
+                  ? 'تشغيل الإضافة'
+                  : 'Turn On Extension'
+            }
+            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+              settings.extensionEnabled
+                ? 'bg-[#23D69A]/12 border-[#23D69A]/40 text-[#23D69A] hover:bg-[#FF4D65]/15 hover:border-[#FF4D65]/40 hover:text-[#FF4D65]'
+                : 'bg-[#FF4D65]/15 border-[#FF4D65]/40 text-[#FF4D65] hover:bg-[#23D69A]/15 hover:border-[#23D69A]/40 hover:text-[#23D69A]'
+            }`}
+          >
+            <Power className="w-3.5 h-3.5" />
+            <span>{settings.extensionEnabled ? (isAr ? 'مفعّلة' : 'ON') : (isAr ? 'متوقفة' : 'OFF')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openDashboard()}
+            className="px-2.5 py-1.5 rounded-lg bg-[#101B2B] border border-[#8CA1BC]/25 text-[11px] font-medium inline-flex items-center gap-1 hover:border-[#20CFFF]"
+          >
+            <span>{isAr ? 'لوحة التحكم' : 'Dashboard'}</span>
+            <ExternalLink className="w-3 h-3 text-[#20CFFF]" />
+          </button>
+        </div>
       </div>
+
+      {!settings.extensionEnabled ? (
+        <div className="p-5 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/20 text-center space-y-3">
+          <div className="w-11 h-11 rounded-full bg-[#FF4D65]/12 border border-[#FF4D65]/30 flex items-center justify-center mx-auto">
+            <Power className="w-5 h-5 text-[#FF4D65]" />
+          </div>
+          <div className="space-y-1">
+            <div className="font-display text-sm font-bold text-[#F2F6FC]">
+              {isAr ? 'الإضافة متوقفة مؤقتاً (وضع السكون)' : 'Extension Turned Off (Standby)'}
+            </div>
+            <p className="text-[11px] text-[#8CA1BC] leading-relaxed">
+              {isAr
+                ? 'تم إيقاف الفحص الفوري للمواقع وحماية التنزيلات وحجب المتتبعات حتى تقوم بتشغيلها مرة أخرى.'
+                : 'Real-time website monitoring, download guard, and network tracker blocking are paused until you turn protection back on.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={toggleExtensionPower}
+            className="w-full py-2.5 rounded-lg bg-[#23D69A] text-[#080E18] font-semibold text-xs inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
+          >
+            <Power className="w-4 h-4" />
+            <span>{isAr ? 'تشغيل الإضافة الآن' : 'Turn On SENTINEL X'}</span>
+          </button>
+        </div>
+      ) : (
+        <>
 
       {/* URL Input & Deep Scan Action */}
       <form
@@ -411,6 +489,8 @@ export const PopupApp: React.FC = () => {
           <span>{isAr ? 'مركز العمليات SOC' : 'SOC Center'}</span>
         </button>
       </div>
+        </>
+      )}
 
       <div className="text-[10px] text-center text-[#8CA1BC]">
         {t.developer} · {isAr ? 'حماية محلية ومباشرة' : 'Real-Time Chromium Protection'}
