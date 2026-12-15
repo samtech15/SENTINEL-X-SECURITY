@@ -89,4 +89,65 @@ describe('Risk Classification & Correlation Engine', () => {
     expect(result.evidence.some((e) => e.dedupeKey.includes('test-fixture'))).toBe(true);
     expect(result.disclaimer).toContain('does not guarantee absolute safety');
   });
+
+  it('correlates live DOM anti-phishing signals, expired TLS, and newly registered RDAP age into calibrated risk score', () => {
+    const correlated = correlateThreatIntelligence({
+      targetUrl: 'https://secure-auth-portal.example/login',
+      sensitivity: 'balanced',
+      whitelist: [],
+      blacklist: [],
+      externalProviders: [],
+      websiteSignals: {
+        url: 'https://secure-auth-portal.example/login',
+        mixedContentItems: [],
+        insecureForms: [],
+        thirdPartyScripts: [],
+        suspiciousIframes: [],
+        riskyExternalLinks: [],
+        brandImpersonationHint: 'References "paypal" on non-official domain',
+        deceptivePopupDetected: true,
+        paymentHarvestingRisk: true,
+        authRedirectMismatch: true,
+      },
+      forensicSignals: {
+        tlsInfo: { available: true, expired: true, daysRemaining: -5, note: 'Expired' },
+        dnsRdap: {
+          available: true,
+          aRecords: ['93.184.216.34'],
+          aaaaRecords: [],
+          mxRecords: [],
+          nsRecords: [],
+          txtSummary: [],
+          domainAgeDays: 4,
+          note: '4 days old',
+        },
+        redirectChain: [
+          {
+            step: 1,
+            url: 'https://secure-auth-portal.example/login',
+            statusCode: 302,
+            domain: 'other-domain.example',
+            isExternalTransition: true,
+            suspiciousIndicators: ['Cross-domain redirect'],
+          },
+        ],
+        securityHeaders: {
+          available: true,
+          strictTransportSecurity: null,
+          contentSecurityPolicy: null,
+          xFrameOptions: null,
+          xContentTypeOptions: null,
+          referrerPolicy: null,
+          missingRecommended: ['Strict-Transport-Security', 'Content-Security-Policy'],
+        },
+      },
+    });
+
+    expect(correlated.riskLevel).toBe('CRITICAL_RISK');
+    expect(correlated.riskScore).toBeGreaterThanOrEqual(80);
+    expect(correlated.evidence.some((e) => e.title.toLowerCase().includes('payment or seed-phrase harvesting'))).toBe(true);
+    expect(correlated.evidence.some((e) => e.title.includes('Expired TLS'))).toBe(true);
+    expect(correlated.evidence.some((e) => e.title.includes('Newly registered'))).toBe(true);
+  });
 });
+

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, Info, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Info, Plus, RefreshCw, Server, ShieldAlert, Trash2 } from 'lucide-react';
 import type { TranslationBundle } from '../locales/translations';
 import {
   apiVerifyLiveConnections,
@@ -26,6 +26,7 @@ interface SettingsViewProps {
   onUpdateSettings: (patch: Partial<SentinelSettings>) => Promise<void>;
   onToggleProvider: (id: ProviderId) => Promise<void>;
   onPurgeExpired: () => Promise<number>;
+  onToggleEmergencyLockdown?: (active: boolean) => Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -36,7 +37,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateSettings,
   onToggleProvider,
   onPurgeExpired,
+  onToggleEmergencyLockdown,
 }) => {
+  const [lockdownConfirm, setLockdownConfirm] = useState(false);
   const [whitelistInput, setWhitelistInput] = useState('');
   const [blacklistInput, setBlacklistInput] = useState('');
   const [purgeMsg, setPurgeMsg] = useState<string | null>(null);
@@ -236,6 +239,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </div>
+
+      {onToggleEmergencyLockdown && (
+        <div
+          className={`rounded-xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+            settings.emergencyLockdown?.active
+              ? 'border-[#FF4D65]/45 bg-[#FF4D65]/10'
+              : 'border-slate-200 dark:border-[#8CA1BC]/16 bg-white dark:bg-[#101B2B]'
+          }`}
+        >
+          <div className="space-y-1">
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-[#F2F6FC] inline-flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-[#D92D47] dark:text-[#FF4D65]" />
+              <span>
+                {settings.emergencyLockdown?.active
+                  ? 'Emergency Lockdown Active'
+                  : 'Emergency Lockdown Posture'}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-[#8CA1BC]">
+              {settings.emergencyLockdown?.active
+                ? 'Strict privacy, tracker blocking, and local-only mode are active. Restore anytime without losing saved settings.'
+                : 'Enable strict tracker blocking and pause optional external requests with 1-click restoration.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {settings.emergencyLockdown?.active ? (
+              <button
+                type="button"
+                onClick={() => void onToggleEmergencyLockdown(false)}
+                className="px-4 py-2 rounded-lg bg-[#15996C] dark:bg-[#23D69A] text-white dark:text-[#080E18] text-xs font-semibold"
+              >
+                Restore Previous Settings
+              </button>
+            ) : lockdownConfirm ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onToggleEmergencyLockdown(true);
+                    setLockdownConfirm(false);
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-[#D92D47] dark:bg-[#FF4D65] text-white text-xs font-semibold"
+                >
+                  Confirm Lockdown
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLockdownConfirm(false)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-[#8CA1BC]/25 text-xs text-slate-600 dark:text-[#8CA1BC]"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLockdownConfirm(true)}
+                className="px-4 py-2 rounded-lg border border-[#D92D47]/45 text-[#D92D47] dark:text-[#FF4D65] text-xs font-semibold"
+              >
+                Emergency Lockdown
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Core Protection & Consent Toggles */}

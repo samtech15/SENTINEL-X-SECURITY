@@ -14,6 +14,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Unlock,
   Upload,
@@ -28,6 +29,7 @@ import { inspectDownloadItem } from '../downloads/downloadGuard';
 import { correlateThreatIntelligence } from '../intelligence/correlationEngine';
 import { TRANSLATIONS } from '../locales/translations';
 import { extractDomainParts } from '../scanners/urlIntelligence';
+import { activateEmergencyLockdown, restoreFromEmergencyLockdown } from '../security/emergencyLockdown';
 import { apiLookupDownloadHash, apiScanUrl } from '../services/apiClient';
 import { putRecord } from '../storage/indexedDb';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../storage/settingsStore';
@@ -72,6 +74,7 @@ export const PopupApp: React.FC = () => {
   const [inspectedFile, setInspectedFile] = useState<DownloadInspectionRecord | null>(null);
   const [vtBusy, setVtBusy] = useState(false);
   const [vtMessage, setVtMessage] = useState<string | null>(null);
+  const [lockdownConfirm, setLockdownConfirm] = useState(false);
 
   const t = TRANSLATIONS[settings.language];
   const isAr = settings.language === 'ar';
@@ -340,6 +343,20 @@ export const PopupApp: React.FC = () => {
     if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
       chrome.runtime.sendMessage({ type: 'SYNC_TRACKER_RULES' }, () => {
         void chrome.runtime.lastError;
+      });
+    }
+  };
+
+  const toggleEmergencyLockdown = async (active: boolean) => {
+    const next = active ? activateEmergencyLockdown(settings) : restoreFromEmergencyLockdown(settings);
+    setSettings(next);
+    await saveSettings(next);
+    setLockdownConfirm(false);
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ type: 'SET_EMERGENCY_LOCKDOWN', active }, (resp) => {
+        if (!chrome.runtime.lastError && resp?.settings) {
+          setSettings(resp.settings as SentinelSettings);
+        }
       });
     }
   };
@@ -935,6 +952,62 @@ export const PopupApp: React.FC = () => {
               </div>
             </>
           )}
+
+          {/* Emergency Lockdown Compact Bar */}
+          <div
+            className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${
+              settings.emergencyLockdown?.active
+                ? 'bg-[#FF4D65]/12 border-[#FF4D65]/40'
+                : 'bg-[#101B2B] border-[#8CA1BC]/15'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#F2F6FC] truncate">
+              <ShieldAlert className="w-3.5 h-3.5 text-[#FF4D65] shrink-0" />
+              <span>
+                {settings.emergencyLockdown?.active
+                  ? isAr
+                    ? 'الإغلاق الطارئ مفعّل'
+                    : 'Lockdown ACTIVE'
+                  : isAr
+                    ? 'وضع الطوارئ'
+                    : 'Emergency Lockdown'}
+              </span>
+            </span>
+            {settings.emergencyLockdown?.active ? (
+              <button
+                type="button"
+                onClick={() => void toggleEmergencyLockdown(false)}
+                className="px-2 py-1 rounded bg-[#23D69A] text-[#080E18] font-semibold shrink-0"
+              >
+                {isAr ? 'استعادة' : 'Restore'}
+              </button>
+            ) : lockdownConfirm ? (
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void toggleEmergencyLockdown(true)}
+                  className="px-2 py-1 rounded bg-[#FF4D65] text-[#080E18] font-semibold"
+                >
+                  {isAr ? 'تأكيد' : 'Confirm'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLockdownConfirm(false)}
+                  className="px-2 py-1 rounded border border-[#8CA1BC]/30 text-[#8CA1BC]"
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLockdownConfirm(true)}
+                className="px-2 py-1 rounded border border-[#FF4D65]/40 text-[#FF4D65] font-semibold hover:bg-[#FF4D65]/15 shrink-0"
+              >
+                {isAr ? 'تفعيل' : 'Lockdown'}
+              </button>
+            )}
+          </div>
 
           {/* Direct Action Shortcuts */}
           <div className="grid grid-cols-3 gap-1.5">

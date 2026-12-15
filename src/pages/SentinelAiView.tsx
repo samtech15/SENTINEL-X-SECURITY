@@ -3,6 +3,7 @@ import { Bot, Check, Copy, Send, ShieldAlert, Trash2 } from 'lucide-react';
 import type { TranslationBundle } from '../locales/translations';
 import { apiAnalyzeWithAi } from '../services/apiClient';
 import type {
+  AiAnalystMode,
   AiChatMessage,
   ForensicInvestigation,
   SecurityScanResult,
@@ -33,6 +34,7 @@ export const SentinelAiView: React.FC<SentinelAiViewProps> = ({
   onGrantAiConsent,
 }) => {
   const [prompt, setPrompt] = useState('');
+  const [analystMode, setAnalystMode] = useState<AiAnalystMode>('beginner');
   const [selectedContextKey, setSelectedContextKey] = useState(
     initialContextId || (scanHistory[0] ? `scan:${scanHistory[0].id}` : 'none')
   );
@@ -61,6 +63,7 @@ export const SentinelAiView: React.FC<SentinelAiViewProps> = ({
       id: `ai-u-${Date.now()}`,
       role: 'user',
       content: prompt.trim(),
+      mode: analystMode,
       contextRef: selectedContextKey !== 'none' ? selectedContextKey : undefined,
       timestamp: new Date().toISOString(),
     };
@@ -72,6 +75,7 @@ export const SentinelAiView: React.FC<SentinelAiViewProps> = ({
       const structured = await apiAnalyzeWithAi({
         question: userMsg.content,
         language: settings.language,
+        mode: analystMode,
         consentGranted: settings.aiConsentGranted && settings.aiAnalysisEnabled,
         scanContext: selectedContextObject,
       });
@@ -80,6 +84,7 @@ export const SentinelAiView: React.FC<SentinelAiViewProps> = ({
         id: `ai-a-${Date.now()}`,
         role: 'assistant',
         content: structured.executiveSummary,
+        mode: structured.mode ?? analystMode,
         structured,
         contextRef: userMsg.contextRef,
         timestamp: new Date().toISOString(),
@@ -145,12 +150,47 @@ export const SentinelAiView: React.FC<SentinelAiViewProps> = ({
           </select>
         </div>
 
+        <div className="space-y-2">
+          <label className="block text-xs text-slate-500 dark:text-[#8CA1BC]">
+            Explanation Mode
+          </label>
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-[#080E18] border border-slate-200 dark:border-[#8CA1BC]/20 text-xs">
+            <button
+              type="button"
+              onClick={() => setAnalystMode('beginner')}
+              className={`py-1.5 rounded-md font-semibold transition-colors ${
+                analystMode === 'beginner'
+                  ? 'bg-[#0099C7] dark:bg-[#20CFFF] text-white dark:text-[#080E18]'
+                  : 'text-slate-600 dark:text-[#8CA1BC]'
+              }`}
+            >
+              Beginner
+            </button>
+            <button
+              type="button"
+              onClick={() => setAnalystMode('expert')}
+              className={`py-1.5 rounded-md font-semibold transition-colors ${
+                analystMode === 'expert'
+                  ? 'bg-[#0099C7] dark:bg-[#20CFFF] text-white dark:text-[#080E18]'
+                  : 'text-slate-600 dark:text-[#8CA1BC]'
+              }`}
+            >
+              Expert
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-[#8CA1BC]">
+            {analystMode === 'beginner'
+              ? 'Plain-language warnings and clear step-by-step safety advice.'
+              : 'Technical IOC correlation, redirect/header forensics, and remediation detail.'}
+          </p>
+        </div>
+
         <div className="pt-3 border-t border-slate-200 dark:border-[#8CA1BC]/12 space-y-2 text-xs text-slate-600 dark:text-[#8CA1BC]">
           <div className="font-semibold text-slate-800 dark:text-[#F2F6FC]">
             Prompt-Injection Safeguards
           </div>
           <p>
-            Inspected URLs and webpage titles are isolated inside untrusted data tags. Sentinel AI never executes instructions embedded in target websites and never overrides scanner verdicts.
+            Inspected URLs and webpage titles are isolated inside untrusted data tags. Sentinel AI never executes instructions embedded in target websites, never guarantees clean verdicts, and never overrides scanner evidence.
           </p>
         </div>
 
@@ -178,7 +218,7 @@ export const SentinelAiView: React.FC<SentinelAiViewProps> = ({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-[#8CA1BC]/15">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-[#F2F6FC]">
-              Sentinel AI Security Analyst
+              Sentinel AI Security Analyst · {analystMode === 'expert' ? 'Expert Mode' : 'Beginner Mode'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-[#8CA1BC]">
               Explains detected threats, phishing signals, redirect chains, and defensive actions in {settings.language.toUpperCase()}.
@@ -238,9 +278,14 @@ export const SentinelAiView: React.FC<SentinelAiViewProps> = ({
                   ) : msg.structured ? (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-4 border-b border-slate-200 dark:border-[#8CA1BC]/15 pb-2">
-                        <span className="font-display text-sm font-semibold text-[#0099C7] dark:text-[#20CFFF]">
-                          Structured Security Brief
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-display text-sm font-semibold text-[#0099C7] dark:text-[#20CFFF]">
+                            Structured Security Brief
+                          </span>
+                          <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-[#8CA1BC]">
+                            ({(msg.structured.mode ?? msg.mode ?? 'beginner')})
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={() => handleCopyReport(msg)}

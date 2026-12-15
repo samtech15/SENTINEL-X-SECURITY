@@ -16,7 +16,7 @@ interface DeveloperGithubViewProps {
   theme: AppTheme;
 }
 
-const DEFAULT_REPO_SLUG = 'SamAbdennourTECH/sentinel-x-security';
+const DEFAULT_REPO_SLUG = 'samtech15/SENTINEL-X-SECURITY';
 
 export const DeveloperGithubView: React.FC<DeveloperGithubViewProps> = ({
   t,
@@ -24,8 +24,7 @@ export const DeveloperGithubView: React.FC<DeveloperGithubViewProps> = ({
   theme,
 }) => {
   const isAr = language === 'ar';
-  const cleanOwner = DEFAULT_REPO_SLUG.split('/')[0] || 'SamAbdennourTECH';
-  const profileUrl = `https://github.com/${cleanOwner}`;
+  const profileUrl = 'https://github.com/samtech15';
   const repoUrl = `https://github.com/${DEFAULT_REPO_SLUG}`;
 
   const architectureLayers = [

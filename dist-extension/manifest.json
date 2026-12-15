@@ -46,6 +46,7 @@
     "https://*/*"
   ],
   "optional_permissions": [
-    "cookies"
+    "cookies",
+    "management"
   ]
 }

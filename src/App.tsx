@@ -8,6 +8,7 @@ import {
   FileSearch,
   Globe,
   Menu,
+  Puzzle,
   Radar,
   Settings as SettingsIcon,
   Shield,
@@ -21,6 +22,7 @@ import { TRANSLATIONS } from './locales/translations';
 import { ControlCenterView } from './pages/ControlCenterView';
 import { DeveloperGithubView } from './pages/DeveloperGithubView';
 import { DownloadGuardView } from './pages/DownloadGuardView';
+import { ExtensionAuditorView } from './pages/ExtensionAuditorView';
 import { ForensicsLabView } from './pages/ForensicsLabView';
 import { PrivacyShieldView } from './pages/PrivacyShieldView';
 import { SecurityArchiveView } from './pages/SecurityArchiveView';
@@ -29,6 +31,7 @@ import { SettingsView } from './pages/SettingsView';
 import { SocCommandCenterView } from './pages/SocCommandCenterView';
 import { ThreatRadarView } from './pages/ThreatRadarView';
 import { WebIntelligenceView } from './pages/WebIntelligenceView';
+import { activateEmergencyLockdown, restoreFromEmergencyLockdown } from './security/emergencyLockdown';
 import { buildNotification, buildSocEventFromScan, createAuditEntry } from './security/socManager';
 import {
   apiFetchConfigAudit,
@@ -70,6 +73,7 @@ const NAV_ITEMS: Array<{
   { id: 'url_forensics', Icon: FileSearch },
   { id: 'download_guard', Icon: Download },
   { id: 'privacy_shield', Icon: EyeOff },
+  { id: 'extension_auditor', Icon: Puzzle },
   { id: 'global_threat_radar', Icon: Radar },
   { id: 'sentinel_ai', Icon: Bot },
   { id: 'soc_command_center', Icon: Activity },
@@ -237,6 +241,28 @@ export default function App() {
       setSettings(next);
       await saveSettings(next);
       await appendAudit('CONFIG_CHANGED', `Updated settings: ${Object.keys(patch).join(', ')}`);
+    },
+    [settings, appendAudit]
+  );
+
+  const handleToggleEmergencyLockdown = useCallback(
+    async (active: boolean) => {
+      const next = active
+        ? activateEmergencyLockdown(settings)
+        : restoreFromEmergencyLockdown(settings);
+      setSettings(next);
+      await saveSettings(next);
+      await appendAudit(
+        'CONFIG_CHANGED',
+        active
+          ? 'Emergency Lockdown activated: strict tracker blocking & local-only posture.'
+          : 'Emergency Lockdown deactivated: previous protection posture restored.'
+      );
+      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({ type: 'SYNC_TRACKER_RULES' }, () => {
+          void chrome.runtime.lastError;
+        });
+      }
     },
     [settings, appendAudit]
   );
@@ -420,6 +446,7 @@ export default function App() {
     url_forensics: t.sections.forensicsSubtitle,
     download_guard: t.sections.downloadGuardSubtitle,
     privacy_shield: t.sections.privacyShieldSubtitle,
+    extension_auditor: t.sections.extensionAuditorSubtitle,
     global_threat_radar: t.sections.radarSubtitle,
     sentinel_ai: t.sections.aiSubtitle,
     soc_command_center: t.sections.socSubtitle,
@@ -595,6 +622,7 @@ export default function App() {
               }}
               onNavigate={setActiveNav}
               onToggleProtection={(key) => updateSettings({ [key]: !settings[key] })}
+              onToggleEmergencyLockdown={handleToggleEmergencyLockdown}
             />
           )}
 
@@ -657,6 +685,8 @@ export default function App() {
             />
           )}
 
+          {activeNav === 'extension_auditor' && <ExtensionAuditorView t={t} />}
+
           {activeNav === 'global_threat_radar' && <ThreatRadarView t={t} />}
 
           {activeNav === 'sentinel_ai' && (
@@ -702,6 +732,9 @@ export default function App() {
               downloadHistory={downloadHistory}
               privacyReports={privacyReports}
               socEvents={socEvents}
+              investigations={investigations}
+              notifications={notifications}
+              auditTrail={auditTrail}
               onClearAllHistory={handleClearAllHistory}
               onRecordExportAudit={async (fmt) => {
                 await appendAudit('REPORT_EXPORTED', `Exported security archive as ${fmt}`);
@@ -730,6 +763,7 @@ export default function App() {
                 await updateSettings({ enabledProviders: next });
               }}
               onPurgeExpired={() => purgeExpiredRecords(settings.retentionDays)}
+              onToggleEmergencyLockdown={handleToggleEmergencyLockdown}
             />
           )}
 
@@ -750,6 +784,7 @@ export default function App() {
         onNavigateDashboard={(sec) => setActiveNav(sec)}
         onToggleSetting={(key) => updateSettings({ [key]: !settings[key] })}
         onUpdateSettings={updateSettings}
+        onToggleEmergencyLockdown={handleToggleEmergencyLockdown}
       />
     </div>
   );

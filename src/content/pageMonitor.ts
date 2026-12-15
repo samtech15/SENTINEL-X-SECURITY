@@ -1,9 +1,11 @@
 import type {
   AppLanguage,
+  BrowserPermissionsSummary,
   PrivacySiteReport,
   RiskLevel,
   SecurityScanResult,
   WebsiteSignals,
+  WebsiteStorageIndicators,
 } from '../types/security';
 
 const MULTI_PART_TLDS = new Set([
@@ -30,7 +32,85 @@ const BRAND_TITLE_HINTS: Array<{ brand: string; officialDomains: string[] }> = [
   { brand: 'facebook', officialDomains: ['facebook.com', 'fb.com', 'meta.com'] },
   { brand: 'instagram', officialDomains: ['instagram.com'] },
   { brand: 'binance', officialDomains: ['binance.com'] },
+  { brand: 'coinbase', officialDomains: ['coinbase.com'] },
+  { brand: 'stripe', officialDomains: ['stripe.com'] },
+  { brand: 'chase', officialDomains: ['chase.com'] },
+  { brand: 'bank of america', officialDomains: ['bankofamerica.com'] },
+  { brand: 'wells fargo', officialDomains: ['wellsfargo.com'] },
+  { brand: 'netflix', officialDomains: ['netflix.com'] },
+  { brand: 'dhl', officialDomains: ['dhl.com'] },
 ];
+
+let cachedPermissionsSummary: BrowserPermissionsSummary = {
+  camera: 'unknown',
+  microphone: 'unknown',
+  geolocation: 'unknown',
+  notifications: 'unknown',
+};
+
+function refreshBrowserPermissionsCache(): void {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) return;
+  const targets: Array<{
+    key: keyof BrowserPermissionsSummary;
+    name: PermissionName;
+  }> = [
+    { key: 'camera', name: 'camera' as PermissionName },
+    { key: 'microphone', name: 'microphone' as PermissionName },
+    { key: 'geolocation', name: 'geolocation' },
+    { key: 'notifications', name: 'notifications' },
+  ];
+
+  for (const t of targets) {
+    try {
+      navigator.permissions
+        .query({ name: t.name })
+        .then((status) => {
+          cachedPermissionsSummary = {
+            ...cachedPermissionsSummary,
+            [t.key]: status.state,
+          };
+        })
+        .catch(() => {
+          // Permission name unsupported on this browser origin
+        });
+    } catch {
+      // Ignore query failures
+    }
+  }
+}
+
+refreshBrowserPermissionsCache();
+
+function collectStorageIndicatorsCounts(): WebsiteStorageIndicators {
+  let documentCookiesCount = 0;
+  let localStorageKeys = 0;
+  let sessionStorageKeys = 0;
+  try {
+    documentCookiesCount = document.cookie
+      ? document.cookie
+          .split(';')
+          .map((c) => c.trim())
+          .filter(Boolean).length
+      : 0;
+  } catch {
+    documentCookiesCount = 0;
+  }
+  try {
+    localStorageKeys = window.localStorage.length;
+  } catch {
+    localStorageKeys = 0;
+  }
+  try {
+    sessionStorageKeys = window.sessionStorage.length;
+  } catch {
+    sessionStorageKeys = 0;
+  }
+  return {
+    documentCookiesCount,
+    localStorageKeys,
+    sessionStorageKeys,
+  };
+}
 
 function collectPassivePageSignals(): { signals: WebsiteSignals; thirdPartyHosts: string[] } {
   const pageUrl = window.location.href;
@@ -106,6 +186,12 @@ function collectPassivePageSignals(): { signals: WebsiteSignals; thirdPartyHosts
   });
 
   const hasAnyPasswordField = Boolean(document.querySelector('input[type="password"]'));
+  const hasPaymentInputField = Boolean(
+    document.querySelector(
+      'input[autocomplete="cc-number"], input[autocomplete="cc-csc"], input[name*="cardnumber" i], input[name*="cvv" i], input[name*="cvc" i], input[placeholder*="seed phrase" i], input[placeholder*="recovery phrase" i]'
+    )
+  );
+
   document.querySelectorAll('form').forEach((form) => {
     const action = form.getAttribute('action') || pageUrl;
     const method = (form.getAttribute('method') || 'GET').toUpperCase();
@@ -123,15 +209,21 @@ function collectPassivePageSignals(): { signals: WebsiteSignals; thirdPartyHosts
     }
   });
 
-  if (hasAnyPasswordField) {
-    const titleLow = document.title.toLowerCase();
+  let brandImpersonationHint: string | null = null;
+  if (hasAnyPasswordField || hasPaymentInputField) {
+    const headingSample = Array.from(document.querySelectorAll('h1, h2'))
+      .slice(0, 4)
+      .map((el) => el.textContent || '')
+      .join(' ');
+    const textSample = `${document.title} ${headingSample}`.toLowerCase();
     for (const hint of BRAND_TITLE_HINTS) {
       if (
-        titleLow.includes(hint.brand) &&
+        textSample.includes(hint.brand) &&
         !hint.officialDomains.some((d) => pageHost === d || pageHost.endsWith(`.${d}`))
       ) {
+        brandImpersonationHint = `Page requests credentials or payment details while referencing "${hint.brand}" on non-official domain "${pageDomain}".`;
         insecureForms.push({
-          action: `${pageUrl} (page title references "${hint.brand}" on non-official domain "${pageDomain}")`,
+          action: `${pageUrl} (page references "${hint.brand}" on non-official domain "${pageDomain}")`,
           method: 'DOM_CREDENTIAL_TRAP',
           hasPasswordInput: true,
         });
@@ -139,6 +231,59 @@ function collectPassivePageSignals(): { signals: WebsiteSignals; thirdPartyHosts
       }
     }
   }
+
+  let deceptivePopupDetected = false;
+  if (hasAnyPasswordField || hasPaymentInputField) {
+    const overlays = document.querySelectorAll('div, section, aside, dialog');
+    let checked = 0;
+    for (const el of overlays) {
+      if (checked >= 120) break;
+      checked += 1;
+      if ((el as HTMLElement).id === HUD_HOST_ID) continue;
+      const st = window.getComputedStyle(el);
+      const z = Number(st.zIndex);
+      if (st.position === 'fixed' && Number.isFinite(z) && z >= 900) {
+        const rect = el.getBoundingClientRect();
+        const coversViewport =
+          rect.width > window.innerWidth * 0.45 && rect.height > window.innerHeight * 0.35;
+        if (
+          coversViewport &&
+          (el.querySelector('input[type="password"]') ||
+            /verify your account|account suspended|urgent security check|confirm password/i.test(
+              el.textContent || ''
+            ))
+        ) {
+          deceptivePopupDetected = true;
+          break;
+        }
+      }
+    }
+  }
+
+  let authRedirectMismatch = false;
+  if (hasAnyPasswordField) {
+    try {
+      const currentParsed = new URL(pageUrl);
+      const redirectParamKeys = ['redirect', 'redirect_uri', 'next', 'return', 'returnurl', 'continue'];
+      for (const [key, val] of currentParsed.searchParams.entries()) {
+        if (!redirectParamKeys.includes(key.toLowerCase())) continue;
+        if (/^https?:\/\//i.test(val)) {
+          const targetHost = new URL(val).hostname;
+          const targetDom = getRegistrableDomain(targetHost);
+          if (targetDom && targetDom !== pageDomain) {
+            authRedirectMismatch = true;
+            break;
+          }
+        }
+      }
+    } catch {
+      // Ignore query parsing failure
+    }
+  }
+
+  const paymentHarvestingRisk = Boolean(
+    hasPaymentInputField && (!isHttps || brandImpersonationHint || insecureForms.length > 0)
+  );
 
   document.querySelectorAll('a[href]').forEach((a) => {
     if (riskyExternalLinks.length >= 20) return;
@@ -149,6 +294,8 @@ function collectPassivePageSignals(): { signals: WebsiteSignals; thirdPartyHosts
     }
   });
 
+  refreshBrowserPermissionsCache();
+
   return {
     signals: {
       url: pageUrl,
@@ -158,20 +305,28 @@ function collectPassivePageSignals(): { signals: WebsiteSignals; thirdPartyHosts
       thirdPartyScripts: Array.from(thirdPartyScripts).slice(0, 25),
       suspiciousIframes: suspiciousIframes.slice(0, 15),
       riskyExternalLinks,
+      brandImpersonationHint,
+      deceptivePopupDetected,
+      paymentHarvestingRisk,
+      authRedirectMismatch,
+      storageIndicators: collectStorageIndicatorsCounts(),
+      permissionsSummary: { ...cachedPermissionsSummary },
     },
     thirdPartyHosts,
   };
 }
 
-/* ---------- Isolated Shadow DOM Floating Cyber Shield & Deep Scan Drawer ---------- */
+/* ---------- Isolated Shadow DOM Floating Cyber Shield, Live Anti-Phishing Alert & Deep Scan Drawer ---------- */
 const HUD_HOST_ID = 'sentinelx-page-hud-host';
 const HUD_DISMISS_KEY = 'sentinelx_hud_dismissed';
+const PHISH_WARN_DISMISS_KEY = 'sentinelx_phish_dismissed';
 
 let latestHudScan: SecurityScanResult | null = null;
 let latestHudPrivacy: PrivacySiteReport | null = null;
 let currentLang: AppLanguage = 'en';
 let drawerOpen = false;
 let deepScanning = false;
+let falsePositiveReported = false;
 
 function riskColorHex(level: RiskLevel): string {
   switch (level) {
@@ -248,6 +403,31 @@ function triggerDeepScanFromHud(): void {
   }
 }
 
+function triggerReportFalsePositive(domain: string, url: string): void {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+  try {
+    chrome.runtime.sendMessage(
+      { type: 'REPORT_FALSE_POSITIVE', domain, url },
+      (resp) => {
+        if (!chrome.runtime.lastError && resp?.ok) {
+          falsePositiveReported = true;
+          if (resp.scan) {
+            latestHudScan = resp.scan as SecurityScanResult;
+          }
+          try {
+            sessionStorage.setItem(PHISH_WARN_DISMISS_KEY, '1');
+          } catch {
+            // Ignore
+          }
+          renderHud();
+        }
+      }
+    );
+  } catch {
+    // Ignore extension context reload
+  }
+}
+
 function renderHud(): void {
   if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
   if (!latestHudScan) {
@@ -281,6 +461,17 @@ function renderHud(): void {
   const accent = riskColorHex(scan.riskLevel);
   const isAr = currentLang === 'ar';
 
+  let phishDismissed = falsePositiveReported;
+  try {
+    if (sessionStorage.getItem(PHISH_WARN_DISMISS_KEY) === '1') {
+      phishDismissed = true;
+    }
+  } catch {
+    // Ignore
+  }
+  const showPhishingWarning =
+    !phishDismissed && (scan.riskLevel === 'HIGH_RISK' || scan.riskLevel === 'CRITICAL_RISK');
+
   const style = document.createElement('style');
   style.textContent = `
     * { box-sizing: border-box; font-family: system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
@@ -308,6 +499,23 @@ function renderHud(): void {
       cursor: pointer; padding: 2px 4px; border-radius: 4px;
     }
     .sx-close:hover { color: #F2F6FC; }
+    .sx-warn {
+      width: 360px; max-width: calc(100vw - 32px);
+      background: rgba(8, 14, 24, 0.98); color: #F2F6FC;
+      border: 1px solid #FF4D65; border-radius: 14px;
+      padding: 13px; box-shadow: 0 18px 48px rgba(0,0,0,0.65);
+      display: flex; flex-direction: column; gap: 8px; font-size: 12px;
+    }
+    .sx-warn-t { color: #FF4D65; font-weight: 800; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+    .sx-warn-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .sx-btn-danger {
+      background: #FF4D65; color: #080E18; border: none; border-radius: 8px;
+      padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .sx-btn-ghost {
+      background: #101B2B; color: #F2F6FC; border: 1px solid rgba(140,161,188,0.3);
+      border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
     .sx-drawer {
       width: 360px; max-width: calc(100vw - 32px); max-height: 70vh; overflow-y: auto;
       background: rgba(8, 14, 24, 0.98); color: #F2F6FC;
@@ -332,6 +540,83 @@ function renderHud(): void {
 
   const wrap = document.createElement('div');
   wrap.className = 'sx-wrap';
+
+  if (showPhishingWarning && !drawerOpen) {
+    const warn = document.createElement('div');
+    warn.className = 'sx-warn';
+
+    const wt = document.createElement('div');
+    wt.className = 'sx-warn-t';
+    const wTitle = document.createElement('span');
+    wTitle.textContent = isAr
+      ? `تحذير تصيد واختراق محتمل (${scan.riskScore}%)`
+      : `LIVE ANTI-PHISHING ALERT (${scan.riskScore}% Risk)`;
+
+    const wDismiss = document.createElement('button');
+    wDismiss.type = 'button';
+    wDismiss.className = 'sx-close';
+    wDismiss.textContent = '×';
+    wDismiss.onclick = () => {
+      try {
+        sessionStorage.setItem(PHISH_WARN_DISMISS_KEY, '1');
+      } catch {
+        // Ignore
+      }
+      renderHud();
+    };
+    wt.append(wTitle, wDismiss);
+    warn.appendChild(wt);
+
+    const wSummary = document.createElement('div');
+    wSummary.style.fontSize = '11px';
+    wSummary.style.color = '#F2F6FC';
+    wSummary.textContent =
+      scan.evidence[0]?.title ||
+      (isAr
+        ? 'تم رصد مؤشرات انتحال أو تصيد أو اتصال غير آمن على هذه الصفحة.'
+        : 'Suspicious phishing, impersonation, or credential-harvesting indicators detected.');
+    warn.appendChild(wSummary);
+
+    if (scan.evidence[0]?.observedFact) {
+      const wFact = document.createElement('div');
+      wFact.style.fontSize = '10px';
+      wFact.style.color = '#8CA1BC';
+      wFact.textContent = scan.evidence[0].observedFact;
+      warn.appendChild(wFact);
+    }
+
+    const wActions = document.createElement('div');
+    wActions.className = 'sx-warn-actions';
+
+    const leaveBtn = document.createElement('button');
+    leaveBtn.type = 'button';
+    leaveBtn.className = 'sx-btn-danger';
+    leaveBtn.textContent = isAr ? 'مغادرة الصفحة بأمان' : 'Leave Page Safely';
+    leaveBtn.onclick = () => {
+      window.location.replace('about:blank');
+    };
+
+    const fpBtn = document.createElement('button');
+    fpBtn.type = 'button';
+    fpBtn.className = 'sx-btn-ghost';
+    fpBtn.textContent = isAr ? 'إبلاغ خطأ (الوثوق بالموقع)' : 'Report False Positive';
+    fpBtn.onclick = () => {
+      triggerReportFalsePositive(scan.domain, scan.normalizedUrl);
+    };
+
+    const inspectBtn = document.createElement('button');
+    inspectBtn.type = 'button';
+    inspectBtn.className = 'sx-btn-ghost';
+    inspectBtn.textContent = isAr ? 'التفاصيل' : 'Inspect';
+    inspectBtn.onclick = () => {
+      drawerOpen = true;
+      renderHud();
+    };
+
+    wActions.append(leaveBtn, fpBtn, inspectBtn);
+    warn.appendChild(wActions);
+    wrap.appendChild(warn);
+  }
 
   if (drawerOpen) {
     const drawer = document.createElement('div');
@@ -396,23 +681,31 @@ function renderHud(): void {
     recBox.append(recTitle, recBody);
     drawer.appendChild(recBox);
 
-    // DOM Signals breakdown
+    // DOM Signals & Privacy Storage/Permissions breakdown
     if (scan.websiteSignals) {
       const domBox = document.createElement('div');
       domBox.className = 'sx-box';
       const domT = document.createElement('div');
       domT.className = 'sx-sec-t';
-      domT.textContent = isAr ? 'تحليل بنية الصفحة DOM' : 'LIVE PAGE DOM TELEMETRY';
+      domT.textContent = isAr ? 'تحليل بنية الصفحة والخصوصية' : 'LIVE DOM & PRIVACY TELEMETRY';
       domBox.appendChild(domT);
 
       const ws = scan.websiteSignals;
-      const domRows: Array<[string, number]> = [
-        [isAr ? 'محتوى مختلط (HTTP داخل HTTPS)' : 'Mixed Content (HTTP)', ws.mixedContentItems.length],
-        [isAr ? 'نماذج كلمة مرور غير آمنة' : 'Insecure Credential Forms', ws.insecureForms.length],
-        [isAr ? 'إطارات iframe مشبوهة/مخفية' : 'Hidden/Unsandboxed Iframes', ws.suspiciousIframes.length],
-        [isAr ? 'سكربتات طرف ثالث' : '3rd-Party Scripts', ws.thirdPartyScripts.length],
+      const domRows: Array<[string, string]> = [
+        [isAr ? 'محتوى مختلط (HTTP)' : 'Mixed Content (HTTP)', String(ws.mixedContentItems.length)],
+        [isAr ? 'نماذج كلمة مرور غير آمنة' : 'Insecure Credential Forms', String(ws.insecureForms.length)],
+        [isAr ? 'إطارات iframe مشبوهة' : 'Hidden/Unsandboxed Iframes', String(ws.suspiciousIframes.length)],
+        [isAr ? 'سكربتات طرف ثالث' : '3rd-Party Scripts', String(ws.thirdPartyScripts.length)],
+        [
+          isAr ? 'ملفات تعريف/تخزين محلي' : 'Cookies / Storage Keys',
+          `${ws.storageIndicators?.documentCookiesCount ?? 0} / ${(ws.storageIndicators?.localStorageKeys ?? 0) + (ws.storageIndicators?.sessionStorageKeys ?? 0)}`,
+        ],
+        [
+          isAr ? 'كاميرا / موقع / إشعارات' : 'Cam / Geo / Notify',
+          `${ws.permissionsSummary?.camera ?? 'unknown'} · ${ws.permissionsSummary?.geolocation ?? 'unknown'} · ${ws.permissionsSummary?.notifications ?? 'unknown'}`,
+        ],
       ];
-      for (const [label, count] of domRows) {
+      for (const [label, value] of domRows) {
         const row = document.createElement('div');
         row.className = 'sx-prov';
         const lEl = document.createElement('span');
@@ -420,8 +713,7 @@ function renderHud(): void {
         lEl.textContent = label;
         const cEl = document.createElement('span');
         cEl.className = 'sx-prov-s';
-        cEl.style.color = count > 0 && label !== domRows[3][0] ? '#FFB547' : '#F2F6FC';
-        cEl.textContent = String(count);
+        cEl.textContent = value;
         row.append(lEl, cEl);
         domBox.appendChild(row);
       }
@@ -509,11 +801,7 @@ function renderHud(): void {
     ? (isAr ? 'جارٍ الفحص...' : 'Scanning...')
     : (isAr ? 'فحص عميق' : 'Deep Scan');
   deepBtn.onclick = () => {
-    if (drawerOpen && !deepScanning) {
-      triggerDeepScanFromHud();
-    } else {
-      triggerDeepScanFromHud();
-    }
+    triggerDeepScanFromHud();
   };
 
   const dismissBtn = document.createElement('button');

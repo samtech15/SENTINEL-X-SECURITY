@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Download, FileWarning, ShieldCheck, Upload } from 'lucide-react';
-import { inspectDownloadItem } from '../downloads/downloadGuard';
+import { buildDownloadAnalysisReport, inspectDownloadItem } from '../downloads/downloadGuard';
 import type { TranslationBundle } from '../locales/translations';
 import { apiLookupDownloadHash } from '../services/apiClient';
 import type { DownloadInspectionRecord, SentinelSettings } from '../types/security';
@@ -108,6 +108,17 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
     } finally {
       setVtBusyId(null);
     }
+  };
+
+  const handleExportFileReport = (rec: DownloadInspectionRecord) => {
+    const content = buildDownloadAnalysisReport(rec);
+    const blob = new Blob([content], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sentinel-x-file-report-${rec.filename.replace(/[^a-z0-9._-]+/gi, '_')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -248,10 +259,22 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
                       {rec.filename}
                     </span>
                     <RiskIndicator level={rec.riskLevel} />
+                    {typeof rec.riskScore === 'number' && (
+                      <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-[#8CA1BC]">
+                        Risk {rec.riskScore}/100
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-slate-500 dark:text-[#8CA1BC]">
                     <span>{(rec.sizeBytes / 1024).toFixed(1)} KB</span>
                     <span>{new Date(rec.timestamp).toLocaleString()}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleExportFileReport(rec)}
+                      className="px-2.5 py-1 rounded border border-slate-300 dark:border-[#8CA1BC]/25 text-[11px] font-sans font-medium text-slate-800 dark:text-[#F2F6FC] hover:border-[#20CFFF]"
+                    >
+                      {t.common.exportJson}
+                    </button>
                   </div>
                 </div>
 

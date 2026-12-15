@@ -5,7 +5,7 @@ import worldAtlas from 'world-atlas/countries-110m.json';
 import { Globe, Info, RefreshCw, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { TranslationBundle } from '../locales/translations';
 import { apiFetchRadarIndicators } from '../services/apiClient';
-import type { GeoPrecision, ThreatCategory, ThreatRadarIndicator } from '../types/security';
+import type { GeoPrecision, RadarFeedHealth, ThreatCategory, ThreatRadarIndicator } from '../types/security';
 
 interface ThreatRadarViewProps {
   t: TranslationBundle;
@@ -32,6 +32,9 @@ export const ThreatRadarView: React.FC<ThreatRadarViewProps> = ({ t }) => {
   const [indicators, setIndicators] = useState<ThreatRadarIndicator[]>([]);
   const [sources, setSources] = useState<string[]>(['URLhaus (abuse.ch)']);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
+  const [dataFreshness, setDataFreshness] = useState<'live' | 'cached'>('live');
+  const [deduplicatedCount, setDeduplicatedCount] = useState<number>(0);
+  const [feedHealth, setFeedHealth] = useState<RadarFeedHealth[]>([]);
   const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<'all' | ThreatCategory>('all');
@@ -46,6 +49,9 @@ export const ThreatRadarView: React.FC<ThreatRadarViewProps> = ({ t }) => {
       setIndicators(data.indicators);
       setSources(data.sourceAttribution);
       setFetchedAt(data.fetchedAt);
+      setDataFreshness(data.dataFreshness ?? 'live');
+      setDeduplicatedCount(data.deduplicatedCount ?? 0);
+      setFeedHealth(data.feedHealth ?? []);
       setUnavailableReason(data.unavailableReason ?? null);
     } catch (err) {
       setIndicators([]);
@@ -161,6 +167,51 @@ export const ThreatRadarView: React.FC<ThreatRadarViewProps> = ({ t }) => {
           </button>
         </div>
       </div>
+
+      {/* Feed Health, Live vs Cached Freshness & Deduplication Telemetry */}
+      {feedHealth.length > 0 && (
+        <div className="rounded-xl border border-slate-200 dark:border-[#8CA1BC]/16 bg-white dark:bg-[#101B2B] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span
+              className={`font-mono font-semibold ${
+                dataFreshness === 'live'
+                  ? 'text-[#15996C] dark:text-[#23D69A]'
+                  : 'text-[#C87B12] dark:text-[#FFB547]'
+              }`}
+            >
+              Mode: {dataFreshness === 'live' ? 'LIVE FEED' : 'CACHED SNAPSHOT'}
+            </span>
+            {deduplicatedCount > 0 && (
+              <span className="font-mono text-slate-500 dark:text-[#8CA1BC] tabular-nums">
+                · {deduplicatedCount} duplicate(s) merged
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {feedHealth.map((fh) => (
+              <span
+                key={fh.name}
+                title={fh.note || fh.name}
+                className="font-mono text-[11px] text-slate-600 dark:text-[#8CA1BC]"
+              >
+                {fh.name}:{' '}
+                <strong
+                  className={
+                    fh.status === 'live'
+                      ? 'text-[#15996C] dark:text-[#23D69A]'
+                      : fh.status === 'cached'
+                        ? 'text-[#C87B12] dark:text-[#FFB547]'
+                        : 'text-[#D92D47] dark:text-[#FF4D65]'
+                  }
+                >
+                  {fh.status}
+                </strong>{' '}
+                ({fh.indicatorCount})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Interactive World Map */}
       <div className="rounded-xl border border-slate-200 dark:border-[#8CA1BC]/16 bg-[#080E18] overflow-hidden relative">

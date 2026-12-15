@@ -2,16 +2,19 @@ import { inspectDownloadItem } from '../downloads/downloadGuard';
 import { correlateThreatIntelligence, type ExternalProviderHit } from '../intelligence/correlationEngine';
 import { DISCONNECT_TRACKER_RULES, buildPrivacySiteReport } from '../privacy/privacyShield';
 import { extractDomainParts } from '../scanners/urlIntelligence';
+import { activateEmergencyLockdown, restoreFromEmergencyLockdown } from '../security/emergencyLockdown';
 import { buildNotification, buildSocEventFromScan, createAuditEntry } from '../security/socManager';
 import { apiScanUrl } from '../services/apiClient';
 import { getAllRecords, putRecord } from '../storage/indexedDb';
 import { loadSettings, saveSettings } from '../storage/settingsStore';
 import type {
+  BrowserPermissionsSummary,
   DownloadInspectionRecord,
   PrivacySiteReport,
   SecurityScanResult,
   SocSecurityEvent,
   WebsiteSignals,
+  WebsiteStorageIndicators,
 } from '../types/security';
 
 const CONTEXT_MENU_SCAN_LINK = 'sentinelx-scan-link';
@@ -473,7 +476,9 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 
 async function persistPrivacyForTab(
   tabUrl: string,
-  thirdPartyHosts: string[]
+  thirdPartyHosts: string[],
+  storageIndicators?: WebsiteStorageIndicators,
+  browserPermissions?: BrowserPermissionsSummary
 ): Promise<PrivacySiteReport | null> {
   try {
     const settings = await loadSettings();
@@ -487,6 +492,8 @@ async function persistPrivacyForTab(
       trackerExceptions: settings.trackerExceptions,
       trackerProtectionEnabled: settings.extensionEnabled && settings.trackerProtection,
       thirdPartyCookiesCount: cookieCount,
+      storageIndicators,
+      browserPermissions,
     });
 
     const prevPrivacy = (await chrome.storage.local.get(PRIVACY_CACHE_KEY))[PRIVACY_CACHE_KEY] as
@@ -515,7 +522,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const settings = await loadSettings();
       const scan = await evaluateTabUrl(tabId, tabUrl, signals, false);
       const privacyReport = settings.extensionEnabled
-        ? await persistPrivacyForTab(tabUrl, thirdPartyHosts ?? [])
+        ? await persistPrivacyForTab(
+            tabUrl,
+            thirdPartyHosts ?? [],
+            signals?.storageIndicators,
+            signals?.permissionsSummary
+          )
         : null;
       sendResponse({
         ok: true,
@@ -541,7 +553,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const settings = await loadSettings();
       const scan = await evaluateTabUrl(tabId, tabUrl, signals, true);
       const privacyReport = settings.extensionEnabled
-        ? await persistPrivacyForTab(tabUrl, thirdPartyHosts ?? [])
+        ? await persistPrivacyForTab(
+            tabUrl,
+            thirdPartyHosts ?? [],
+            signals?.storageIndicators,
+            signals?.permissionsSummary
+          )
         : null;
       sendResponse({
         ok: Boolean(scan),
@@ -574,8 +591,65 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       const scan = await evaluateTabUrl(tabId, url, signals, Boolean(deepRemote));
       const privacyReport =
-        thirdPartyHosts.length > 0 ? await persistPrivacyForTab(url, thirdPartyHosts) : null;
+        thirdPartyHosts.length > 0 || signals?.storageIndicators
+          ? await persistPrivacyForTab(
+              url,
+              thirdPartyHosts,
+              signals?.storageIndicators,
+              signals?.permissionsSummary
+            )
+          : null;
       sendResponse({ ok: Boolean(scan), scan, privacyReport });
+    })();
+    return true;
+  }
+
+  if (message?.type === 'REPORT_FALSE_POSITIVE') {
+    const { domain, url } = message as { domain?: string; url?: string };
+    (async () => {
+      const cleanDomain = extractDomainParts((domain || '').trim().toLowerCase()).domain || (domain || '').trim().toLowerCase();
+      if (!cleanDomain) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const settings = await loadSettings();
+      if (!settings.whitelist.includes(cleanDomain)) {
+        const updated = { ...settings, whitelist: [...settings.whitelist, cleanDomain] };
+        await saveSettings(updated);
+      }
+      const audit = createAuditEntry({
+        action: 'DOMAIN_WHITELISTED',
+        summary: `User reported false positive warning and trusted domain ${cleanDomain}.`,
+        target: url || cleanDomain,
+      });
+      await putRecord('audit_trail', audit as unknown as Record<string, unknown>);
+
+      let scan: SecurityScanResult | null = null;
+      if (sender.tab?.id !== undefined && sender.tab.url) {
+        scan = await evaluateTabUrl(sender.tab.id, sender.tab.url, undefined, false);
+      }
+      sendResponse({ ok: true, scan });
+    })();
+    return true;
+  }
+
+  if (message?.type === 'SET_EMERGENCY_LOCKDOWN') {
+    const { active } = message as { active: boolean };
+    (async () => {
+      const current = await loadSettings();
+      const updated = active
+        ? activateEmergencyLockdown(current)
+        : restoreFromEmergencyLockdown(current);
+      await saveSettings(updated);
+      await syncDeclarativeTrackerRules();
+      const audit = createAuditEntry({
+        action: 'CONFIG_CHANGED',
+        summary: active
+          ? 'Emergency Lockdown activated: strict privacy, tracker blocking, and local-only posture enabled.'
+          : 'Emergency Lockdown deactivated: restored previous protection settings.',
+      });
+      await putRecord('audit_trail', audit as unknown as Record<string, unknown>);
+      sendResponse({ ok: true, settings: updated });
     })();
     return true;
   }

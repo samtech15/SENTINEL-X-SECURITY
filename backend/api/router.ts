@@ -98,6 +98,7 @@ apiRouter.post('/scan/url', scanLimiter, async (req, res) => {
 
     let resolvedIp: string | undefined;
     let websiteSignals = undefined;
+    let forensicSignals = undefined;
 
     if (consentGranted) {
       try {
@@ -106,6 +107,12 @@ apiRouter.post('/scan/url', scanLimiter, async (req, res) => {
         if (inspectWebsite) {
           const forensics = await inspectUrlForensics(analysis.normalizedUrl);
           websiteSignals = forensics.websiteSignals;
+          forensicSignals = {
+            redirectChain: forensics.redirectChain,
+            tlsInfo: forensics.tlsInfo,
+            dnsRdap: forensics.dnsRdap,
+            securityHeaders: forensics.securityHeaders,
+          };
         }
       } catch {
         // SSRF check or unreachable host handled gracefully without crashing scanner
@@ -126,6 +133,7 @@ apiRouter.post('/scan/url', scanLimiter, async (req, res) => {
       blacklist,
       externalProviders,
       websiteSignals,
+      forensicSignals,
     });
 
     res.json({ scanResult });
@@ -185,6 +193,12 @@ apiRouter.post('/forensics/inspect', scanLimiter, async (req, res) => {
       blacklist,
       externalProviders,
       websiteSignals: networkForensics.websiteSignals,
+      forensicSignals: {
+        redirectChain: networkForensics.redirectChain,
+        tlsInfo: networkForensics.tlsInfo,
+        dnsRdap: networkForensics.dnsRdap,
+        securityHeaders: networkForensics.securityHeaders,
+      },
     });
 
     const observedFacts: string[] = [
@@ -271,10 +285,17 @@ apiRouter.get('/radar/indicators', scanLimiter, async (_req, res) => {
 
 apiRouter.post('/ai/analyze', aiLimiter, async (req, res) => {
   try {
-    const { question, language = 'en', consentGranted = false, scanContext } = req.body as {
+    const {
+      question,
+      language = 'en',
+      consentGranted = false,
+      mode = 'beginner',
+      scanContext,
+    } = req.body as {
       question?: string;
       language?: AppLanguage;
       consentGranted?: boolean;
+      mode?: 'beginner' | 'expert';
       scanContext?: unknown;
     };
 
@@ -287,6 +308,7 @@ apiRouter.post('/ai/analyze', aiLimiter, async (req, res) => {
       question,
       language,
       consentGranted: Boolean(consentGranted),
+      mode: mode === 'expert' ? 'expert' : 'beginner',
       scanContext,
     });
     res.json({ analysis });

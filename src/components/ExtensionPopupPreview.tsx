@@ -5,6 +5,7 @@ import {
   Power,
   Search,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   Volume1,
   Volume2,
@@ -27,6 +28,7 @@ interface ExtensionPopupPreviewProps {
     key: 'extensionEnabled' | 'realTimeProtection' | 'downloadProtection' | 'trackerProtection' | 'notificationsSilent'
   ) => void;
   onUpdateSettings: (patch: Partial<SentinelSettings>) => Promise<void>;
+  onToggleEmergencyLockdown?: (active: boolean) => Promise<void>;
 }
 
 export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
@@ -38,6 +40,7 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
   onNavigateDashboard,
   onToggleSetting,
   onUpdateSettings,
+  onToggleEmergencyLockdown,
 }) => {
   const defaultUrl =
     typeof window !== 'undefined' && window.location?.href?.startsWith('http')
@@ -45,6 +48,7 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
       : 'https://example.com';
   const [urlInput, setUrlInput] = useState(latestScan?.normalizedUrl || defaultUrl);
   const [busy, setBusy] = useState(false);
+  const [lockdownConfirm, setLockdownConfirm] = useState(false);
 
   const isAr = settings.language === 'ar';
 
@@ -327,6 +331,66 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {onToggleEmergencyLockdown && (
+                <div
+                  className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 text-[11px] ${
+                    settings.emergencyLockdown?.active
+                      ? 'bg-[#FF4D65]/12 border-[#FF4D65]/40'
+                      : 'bg-[#101B2B] border-[#8CA1BC]/15'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#F2F6FC]">
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#FF4D65]" />
+                    <span>
+                      {settings.emergencyLockdown?.active
+                        ? isAr
+                          ? 'الإغلاق الطارئ مفعّل'
+                          : 'Lockdown ACTIVE'
+                        : isAr
+                          ? 'وضع الطوارئ'
+                          : 'Emergency Lockdown'}
+                    </span>
+                  </span>
+                  {settings.emergencyLockdown?.active ? (
+                    <button
+                      type="button"
+                      onClick={() => void onToggleEmergencyLockdown(false)}
+                      className="px-2 py-1 rounded bg-[#23D69A] text-[#080E18] font-semibold"
+                    >
+                      Restore
+                    </button>
+                  ) : lockdownConfirm ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onToggleEmergencyLockdown(true);
+                          setLockdownConfirm(false);
+                        }}
+                        className="px-2 py-1 rounded bg-[#FF4D65] text-[#080E18] font-semibold"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLockdownConfirm(false)}
+                        className="px-2 py-1 rounded border border-[#8CA1BC]/30 text-[#8CA1BC]"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLockdownConfirm(true)}
+                      className="px-2 py-1 rounded border border-[#FF4D65]/40 text-[#FF4D65] font-semibold"
+                    >
+                      Lockdown
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Navigation Shortcuts */}
               <div className="grid grid-cols-3 gap-2">

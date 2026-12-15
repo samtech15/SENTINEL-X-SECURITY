@@ -63,7 +63,7 @@ describe('Backend SSRF & Security Guardrails', () => {
     }
   });
 
-  it('refuses to simulate Sentinel AI results when GEMINI_API_KEY is missing or placeholder', async () => {
+  it('refuses to simulate Sentinel AI results when GEMINI_API_KEY is missing or placeholder in any mode', async () => {
     const prevGemini = process.env.GEMINI_API_KEY;
     process.env.GEMINI_API_KEY = 'MY_GEMINI_API_KEY';
 
@@ -72,6 +72,7 @@ describe('Backend SSRF & Security Guardrails', () => {
         analyzeWithSentinelAi({
           question: 'Analyze example.com',
           language: 'en',
+          mode: 'expert',
           consentGranted: true,
         })
       ).rejects.toThrow(/GEMINI_API_KEY/);
@@ -80,4 +81,14 @@ describe('Backend SSRF & Security Guardrails', () => {
       else process.env.GEMINI_API_KEY = prevGemini;
     }
   });
+
+  it('blocks extended IETF reserved, benchmark, documentation, and scoped IPv6 addresses', () => {
+    expect(isPrivateOrReservedIp('192.0.2.1')).toBe(true);
+    expect(isPrivateOrReservedIp('198.51.100.42')).toBe(true);
+    expect(isPrivateOrReservedIp('203.0.113.99')).toBe(true);
+    expect(isPrivateOrReservedIp('198.18.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('2001:db8::1')).toBe(true);
+    expect(isPrivateOrReservedIp('fe80::1%eth0')).toBe(true);
+  });
 });
+

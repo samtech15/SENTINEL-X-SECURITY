@@ -239,16 +239,23 @@ export async function inspectDownloadItem(input: {
   }
 
   let riskLevel: RiskLevel = 'SAFE_SIGNALS';
+  let riskScore = 5;
   let status: ScanStatus = 'NO_KNOWN_THREAT';
 
   if (extCheck.doubleExtensionDetected || input.filename.includes('\u202e') || hiddenExecutable) {
     riskLevel = 'CRITICAL_RISK';
+    riskScore = 94;
     status = 'INCONCLUSIVE';
   } else if (extCheck.riskyExtension) {
     riskLevel = 'HIGH_RISK';
+    riskScore = 76;
     status = 'INCONCLUSIVE';
   } else if (indicators.length > 0 || signatureMismatch) {
     riskLevel = 'MEDIUM_RISK';
+    riskScore = 48;
+    status = 'INCONCLUSIVE';
+  } else if (!input.fileBuffer) {
+    riskScore = 15;
     status = 'INCONCLUSIVE';
   }
 
@@ -270,6 +277,7 @@ export async function inspectDownloadItem(input: {
     sha256,
     timestamp: new Date().toISOString(),
     riskLevel,
+    riskScore,
     status,
     indicators,
     doubleExtensionDetected: extCheck.doubleExtensionDetected,
@@ -279,6 +287,35 @@ export async function inspectDownloadItem(input: {
     vtHashChecked: false,
     recommendedAction,
     limitationNotice:
-      'Download Guard inspects extensions, binary magic-byte headers, MIME mismatches, transport security, and optional SHA-256 hash reputation. It does not perform full local antivirus signature unpacking, and files are never uploaded automatically.',
+      'Download Guard inspects extensions, binary magic-byte headers, MIME mismatches, transport security, and optional SHA-256 hash reputation. Neither a harmless filename nor an unindexed SHA-256 hash guarantees a file is clean; files are never uploaded automatically.',
   };
+}
+
+export function buildDownloadAnalysisReport(record: DownloadInspectionRecord): string {
+  return JSON.stringify(
+    {
+      product: 'SENTINEL X SECURITY — Advanced File Inspector Report',
+      generatedAt: new Date().toISOString(),
+      inspectionId: record.id,
+      filename: record.filename,
+      sourceUrl: record.url,
+      mimeType: record.mimeType,
+      sizeBytes: record.sizeBytes,
+      sha256: record.sha256,
+      detectedSignature: record.detectedSignature ?? 'Plain / Unclassified',
+      signatureMismatch: Boolean(record.signatureMismatch),
+      doubleExtensionDetected: record.doubleExtensionDetected,
+      riskyExtension: record.riskyExtension,
+      riskLevel: record.riskLevel,
+      riskScore: record.riskScore ?? null,
+      status: record.status,
+      indicators: record.indicators,
+      virusTotalHashChecked: record.vtHashChecked,
+      virusTotalVerdict: record.vtDetectionSummary ?? 'Not queried',
+      recommendedAction: record.recommendedAction,
+      limitationNotice: record.limitationNotice,
+    },
+    null,
+    2
+  );
 }

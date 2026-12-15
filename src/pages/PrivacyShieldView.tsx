@@ -175,63 +175,115 @@ export const PrivacyShieldView: React.FC<PrivacyShieldViewProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-[#8CA1BC]/12">
-            {privacyReports.map((report) => (
-              <div key={report.siteDomain} className="p-6 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <div className="font-mono text-sm font-semibold text-slate-900 dark:text-[#F2F6FC]">
-                      {report.siteDomain}
+            {privacyReports.map((report) => {
+              const isSiteTrusted = settings.trackerExceptions.includes(report.siteDomain);
+              return (
+                <div key={report.siteDomain} className="p-6 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-sm font-semibold text-slate-900 dark:text-[#F2F6FC]">
+                        {report.siteDomain}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-[#8CA1BC]">
+                        {report.cookiesNote}
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-[#8CA1BC]">
-                      {report.cookiesNote}
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
+                      <span className="text-slate-600 dark:text-[#8CA1BC]">
+                        3rd-Party Requests: {report.totalThirdPartyRequests}
+                      </span>
+                      <span className="text-[#15996C] dark:text-[#23D69A] font-semibold">
+                        Blocked: {report.blockedRequests}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isSiteTrusted
+                            ? onRemoveException(report.siteDomain)
+                            : onAddException(report.siteDomain)
+                        }
+                        className="px-2.5 py-1 rounded border border-slate-300 dark:border-[#8CA1BC]/25 font-sans font-medium text-slate-800 dark:text-[#F2F6FC] hover:border-[#20CFFF]"
+                      >
+                        {isSiteTrusted ? 'Enforce Tracker Blocking' : 'Allow Trackers on Site'}
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
-                    <span className="text-slate-600 dark:text-[#8CA1BC]">
-                      3rd-Party Requests: {report.totalThirdPartyRequests}
-                    </span>
-                    <span className="text-[#15996C] dark:text-[#23D69A] font-semibold">
-                      Blocked: {report.blockedRequests}
-                    </span>
-                  </div>
-                </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#8CA1BC]/12 text-slate-500 dark:text-[#8CA1BC]">
-                        <th className="py-2 pr-4 font-medium">Host</th>
-                        <th className="py-2 px-4 font-medium">Category</th>
-                        <th className="py-2 px-4 font-medium">Source</th>
-                        <th className="py-2 pl-4 font-medium text-right">Policy</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-[#8CA1BC]/10">
-                      {report.trackers.map((trk) => (
-                        <tr key={trk.id}>
-                          <td className="py-2 pr-4 font-mono text-slate-900 dark:text-[#F2F6FC]">
-                            {trk.trackerDomain}
-                          </td>
-                          <td className="py-2 px-4 text-slate-600 dark:text-[#8CA1BC]">
-                            {trk.category.replace(/_/g, ' ')}
-                          </td>
-                          <td className="py-2 px-4 text-slate-500 dark:text-[#8CA1BC]">{trk.source}</td>
-                          <td
-                            className={`py-2 pl-4 text-right font-mono font-semibold ${
-                              trk.blocked
-                                ? 'text-[#15996C] dark:text-[#23D69A]'
-                                : 'text-slate-500 dark:text-[#8CA1BC]'
-                            }`}
-                          >
-                            {trk.blocked ? 'Blocked' : 'Observed'}
-                          </td>
+                  {(report.storageIndicators || report.browserPermissions || (report.externalDomains && report.externalDomains.length > 0)) && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs rounded-lg bg-slate-50 dark:bg-[#080E18] border border-slate-200 dark:border-[#8CA1BC]/12 p-3">
+                      {report.storageIndicators && (
+                        <div>
+                          <div className="font-semibold text-slate-700 dark:text-[#F2F6FC] mb-1">
+                            Cookies & Storage Counts
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-600 dark:text-[#8CA1BC] tabular-nums">
+                            document.cookie: {report.storageIndicators.documentCookiesCount} · localStorage:{' '}
+                            {report.storageIndicators.localStorageKeys} · sessionStorage:{' '}
+                            {report.storageIndicators.sessionStorageKeys}
+                          </div>
+                        </div>
+                      )}
+                      {report.browserPermissions && (
+                        <div>
+                          <div className="font-semibold text-slate-700 dark:text-[#F2F6FC] mb-1">
+                            Site Browser Permissions
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-600 dark:text-[#8CA1BC]">
+                            Cam: {report.browserPermissions.camera} · Mic: {report.browserPermissions.microphone} · Geo:{' '}
+                            {report.browserPermissions.geolocation} · Notify: {report.browserPermissions.notifications}
+                          </div>
+                        </div>
+                      )}
+                      {report.externalDomains && report.externalDomains.length > 0 && (
+                        <div>
+                          <div className="font-semibold text-slate-700 dark:text-[#F2F6FC] mb-1">
+                            External Domains ({report.externalDomains.length})
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-600 dark:text-[#8CA1BC] truncate">
+                            {report.externalDomains.slice(0, 5).join(', ')}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-[#8CA1BC]/12 text-slate-500 dark:text-[#8CA1BC]">
+                          <th className="py-2 pr-4 font-medium">Host</th>
+                          <th className="py-2 px-4 font-medium">Category</th>
+                          <th className="py-2 px-4 font-medium">Source</th>
+                          <th className="py-2 pl-4 font-medium text-right">Policy</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-[#8CA1BC]/10">
+                        {report.trackers.map((trk) => (
+                          <tr key={trk.id}>
+                            <td className="py-2 pr-4 font-mono text-slate-900 dark:text-[#F2F6FC]">
+                              {trk.trackerDomain}
+                            </td>
+                            <td className="py-2 px-4 text-slate-600 dark:text-[#8CA1BC]">
+                              {trk.category.replace(/_/g, ' ')}
+                            </td>
+                            <td className="py-2 px-4 text-slate-500 dark:text-[#8CA1BC]">{trk.source}</td>
+                            <td
+                              className={`py-2 pl-4 text-right font-mono font-semibold ${
+                                trk.blocked
+                                  ? 'text-[#15996C] dark:text-[#23D69A]'
+                                  : 'text-slate-500 dark:text-[#8CA1BC]'
+                              }`}
+                            >
+                              {trk.blocked ? 'Blocked' : 'Observed'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

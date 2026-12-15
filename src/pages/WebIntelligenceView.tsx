@@ -238,6 +238,20 @@ export const WebIntelligenceView: React.FC<WebIntelligenceViewProps> = ({
                     <span>Insecure forms: {latestScan.websiteSignals.insecureForms.length}</span>
                     <span>3rd-party scripts: {latestScan.websiteSignals.thirdPartyScripts.length}</span>
                     <span>Suspicious iframes: {latestScan.websiteSignals.suspiciousIframes.length}</span>
+                    {latestScan.websiteSignals.deceptivePopupDetected && (
+                      <span className="text-[#FF4D65]">Deceptive overlay detected</span>
+                    )}
+                    {latestScan.websiteSignals.paymentHarvestingRisk && (
+                      <span className="text-[#FF4D65]">Payment harvesting indicators</span>
+                    )}
+                    {latestScan.websiteSignals.authRedirectMismatch && (
+                      <span className="text-[#FFB547]">External auth redirect mismatch</span>
+                    )}
+                    {latestScan.websiteSignals.brandImpersonationHint && (
+                      <span className="col-span-2 text-[#FF4D65]">
+                        {latestScan.websiteSignals.brandImpersonationHint}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}

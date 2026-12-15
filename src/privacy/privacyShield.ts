@@ -1,5 +1,11 @@
 import { extractDomainParts } from '../scanners/urlIntelligence';
-import type { PrivacySiteReport, TrackerCategory, TrackerDetection } from '../types/security';
+import type {
+  BrowserPermissionsSummary,
+  PrivacySiteReport,
+  TrackerCategory,
+  TrackerDetection,
+  WebsiteStorageIndicators,
+} from '../types/security';
 
 export const DISCONNECT_TRACKER_RULES: Array<{ domain: string; category: TrackerCategory }> = [
   // Advertising
@@ -72,6 +78,8 @@ export function buildPrivacySiteReport(params: {
   trackerExceptions: string[];
   trackerProtectionEnabled: boolean;
   thirdPartyCookiesCount?: number | null;
+  storageIndicators?: WebsiteStorageIndicators;
+  browserPermissions?: BrowserPermissionsSummary;
 }): PrivacySiteReport {
   const now = new Date().toISOString();
   const exceptionSet = new Set(params.trackerExceptions.map((d) => d.toLowerCase().trim()));
@@ -86,6 +94,9 @@ export function buildPrivacySiteReport(params: {
 
   const trackers: TrackerDetection[] = [];
   const suspiciousExternalScripts: string[] = [];
+  const externalDomains = Array.from(
+    new Set(Array.from(hostCounts.keys()).map((h) => extractDomainParts(h).domain || h))
+  );
   let blockedRequests = 0;
 
   for (const [host, count] of hostCounts.entries()) {
@@ -122,5 +133,8 @@ export function buildPrivacySiteReport(params: {
         : 'Third-party cookie count requires extension cookies permission on the active tab.',
     trackers,
     suspiciousExternalScripts,
+    externalDomains,
+    storageIndicators: params.storageIndicators,
+    browserPermissions: params.browserPermissions,
   };
 }

@@ -133,3 +133,100 @@ describe('SOC Event Deduplication & CSV Formula Safety', () => {
     expect(csv).toContain("\"'+1+1\"");
   });
 });
+
+describe('Emergency Lockdown & Restore', () => {
+  it('enforces strict privacy posture and accurately restores prior settings', async () => {
+    const { activateEmergencyLockdown, restoreFromEmergencyLockdown } = await import(
+      '../src/security/emergencyLockdown'
+    );
+    const { DEFAULT_SETTINGS } = await import('../src/storage/settingsStore');
+
+    const initial = {
+      ...DEFAULT_SETTINGS,
+      trackerProtection: false,
+      externalThreatLookupsConsent: true,
+      scanSensitivity: 'balanced' as const,
+      notifyCriticalOnly: false,
+    };
+
+    const locked = activateEmergencyLockdown(initial);
+    expect(locked.emergencyLockdown?.active).toBe(true);
+    expect(locked.trackerProtection).toBe(true);
+    expect(locked.externalThreatLookupsConsent).toBe(false);
+    expect(locked.scanSensitivity).toBe('strict');
+    expect(locked.notifyCriticalOnly).toBe(true);
+
+    const restored = restoreFromEmergencyLockdown(locked);
+    expect(restored.emergencyLockdown).toBeNull();
+    expect(restored.trackerProtection).toBe(false);
+    expect(restored.externalThreatLookupsConsent).toBe(true);
+    expect(restored.scanSensitivity).toBe('balanced');
+    expect(restored.notifyCriticalOnly).toBe(false);
+  });
+});
+
+describe('Extension Security Auditor', () => {
+  it('flags broad host permissions, sensitive APIs, and permission diffs', async () => {
+    const { auditExtensionEntry, isBroadHostPermission } = await import(
+      '../src/scanners/extensionAuditor'
+    );
+
+    expect(isBroadHostPermission('<all_urls>')).toBe(true);
+    expect(isBroadHostPermission('https://example.com/*')).toBe(false);
+
+    const record = auditExtensionEntry(
+      {
+        id: 'ext-test-1',
+        name: 'Sample Helper',
+        version: '1.2.0',
+        enabled: true,
+        installType: 'normal',
+        permissions: ['debugger', 'cookies', 'storage'],
+        hostPermissions: ['<all_urls>'],
+      },
+      ['storage']
+    );
+
+    expect(record.broadHostAccess).toBe(true);
+    expect(record.riskScore).toBeGreaterThanOrEqual(70);
+    expect(record.permissionChangesSinceLastAudit).toContain('+ Added: debugger');
+    expect(record.permissionChangesSinceLastAudit).toContain('+ Added: cookies');
+    expect(record.findings.some((f) => f.permission === 'debugger')).toBe(true);
+  });
+});
+
+describe('Digital Forensics Timeline', () => {
+  it('aggregates telemetry stores chronologically and filters by query/severity', async () => {
+    const { buildForensicsTimeline, filterForensicsTimeline } = await import(
+      '../src/security/forensicsTimeline'
+    );
+
+    const scan = correlateThreatIntelligence({
+      targetUrl: 'https://phish-sim.sentinelx.test/login',
+      sensitivity: 'balanced',
+      whitelist: [],
+      blacklist: [],
+      externalProviders: [],
+    });
+
+    const events = buildForensicsTimeline({
+      scans: [scan],
+      investigations: [],
+      downloads: [],
+      privacyReports: [],
+      socEvents: [],
+      notifications: [],
+      auditTrail: [],
+    });
+
+    expect(events.length).toBeGreaterThanOrEqual(1);
+    const filtered = filterForensicsTimeline(events, {
+      query: 'phish-sim',
+      category: 'url_scan',
+      severity: 'HIGH_RISK',
+    });
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].target).toContain('phish-sim.sentinelx.test');
+  });
+});
+

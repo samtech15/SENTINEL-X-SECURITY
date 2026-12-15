@@ -136,6 +136,19 @@ export interface SecurityHeadersInspection {
   missingRecommended: string[];
 }
 
+export interface WebsiteStorageIndicators {
+  documentCookiesCount: number;
+  localStorageKeys: number;
+  sessionStorageKeys: number;
+}
+
+export interface BrowserPermissionsSummary {
+  camera: string;
+  microphone: string;
+  geolocation: string;
+  notifications: string;
+}
+
 export interface WebsiteSignals {
   url: string;
   mixedContentItems: string[];
@@ -144,6 +157,12 @@ export interface WebsiteSignals {
   suspiciousIframes: Array<{ src: string; reason: string }>;
   riskyExternalLinks: Array<{ href: string; reason: string }>;
   pageTitle?: string;
+  brandImpersonationHint?: string | null;
+  deceptivePopupDetected?: boolean;
+  paymentHarvestingRisk?: boolean;
+  authRedirectMismatch?: boolean;
+  storageIndicators?: WebsiteStorageIndicators;
+  permissionsSummary?: BrowserPermissionsSummary;
 }
 
 export interface SecurityScanResult {
@@ -199,6 +218,7 @@ export interface DownloadInspectionRecord {
   sha256: string | null;
   timestamp: string;
   riskLevel: RiskLevel;
+  riskScore?: number;
   status: ScanStatus;
   indicators: string[];
   doubleExtensionDetected: boolean;
@@ -233,6 +253,9 @@ export interface PrivacySiteReport {
   cookiesNote: string;
   trackers: TrackerDetection[];
   suspiciousExternalScripts: string[];
+  externalDomains?: string[];
+  storageIndicators?: WebsiteStorageIndicators;
+  browserPermissions?: BrowserPermissionsSummary;
 }
 
 export type GeoPrecision =
@@ -255,6 +278,14 @@ export interface ThreatRadarIndicator {
   timestamp: string;
   freshnessMinutes: number;
   summary: string;
+}
+
+export interface RadarFeedHealth {
+  name: string;
+  status: 'live' | 'cached' | 'unavailable';
+  indicatorCount: number;
+  updatedAt: string;
+  note?: string;
 }
 
 export type SocEventStatus = 'NEW' | 'INVESTIGATING' | 'CONFIRMED' | 'FALSE_POSITIVE' | 'RESOLVED';
@@ -309,6 +340,8 @@ export interface AuditTrailEntry {
   target?: string;
 }
 
+export type AiAnalystMode = 'beginner' | 'expert';
+
 export interface AiAnalysisStructuredResponse {
   executiveSummary: string;
   detectedIndicators: string[];
@@ -318,12 +351,14 @@ export interface AiAnalysisStructuredResponse {
   possibleImpact: string;
   recommendedDefensiveActions: string[];
   uncertaintyNotice: string;
+  mode?: AiAnalystMode;
 }
 
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  mode?: AiAnalystMode;
   structured?: AiAnalysisStructuredResponse;
   contextRef?: string;
   timestamp: string;
@@ -332,6 +367,21 @@ export interface AiChatMessage {
 export type AppLanguage = 'en' | 'fr' | 'ar';
 export type AppTheme = 'dark' | 'light';
 export type ScanSensitivity = 'balanced' | 'strict' | 'paranoid';
+
+export interface EmergencyLockdownSnapshot {
+  active: boolean;
+  activatedAt: string;
+  previousSettings: {
+    extensionEnabled: boolean;
+    realTimeProtection: boolean;
+    downloadProtection: boolean;
+    trackerProtection: boolean;
+    phishingDetection: boolean;
+    externalThreatLookupsConsent: boolean;
+    scanSensitivity: ScanSensitivity;
+    notifyCriticalOnly: boolean;
+  };
+}
 
 export interface SentinelSettings {
   extensionEnabled: boolean;
@@ -353,6 +403,7 @@ export interface SentinelSettings {
   blacklist: string[];
   trackerExceptions: string[];
   enabledProviders: Record<ProviderId, boolean>;
+  emergencyLockdown?: EmergencyLockdownSnapshot | null;
 }
 
 export type NavSection =
@@ -361,12 +412,35 @@ export type NavSection =
   | 'url_forensics'
   | 'download_guard'
   | 'privacy_shield'
+  | 'extension_auditor'
   | 'global_threat_radar'
   | 'sentinel_ai'
   | 'soc_command_center'
   | 'security_archive'
   | 'settings'
   | 'developer_github';
+
+export interface ExtensionPermissionFinding {
+  permission: string;
+  severity: RiskLevel;
+  category: 'host_access' | 'browser_api' | 'data_access' | 'network';
+  explanation: string;
+}
+
+export interface AuditedExtensionRecord {
+  id: string;
+  name: string;
+  version: string;
+  enabled: boolean;
+  installType: string;
+  permissions: string[];
+  hostPermissions: string[];
+  riskScore: number;
+  riskLevel: RiskLevel;
+  broadHostAccess: boolean;
+  permissionChangesSinceLastAudit: string[];
+  findings: ExtensionPermissionFinding[];
+}
 
 export interface ServiceConfigAuditItem {
   id: string;
@@ -388,4 +462,5 @@ export interface ConfigurationAuditReport {
   missingOptionalCount: number;
   services: ServiceConfigAuditItem[];
 }
+
 

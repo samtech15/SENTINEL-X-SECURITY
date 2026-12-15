@@ -35,6 +35,7 @@ interface ControlCenterViewProps {
   onOpenForensics: (url: string) => void;
   onNavigate: (section: NavSection) => void;
   onToggleProtection: (key: 'realTimeProtection' | 'downloadProtection' | 'trackerProtection' | 'phishingDetection') => void;
+  onToggleEmergencyLockdown?: (active: boolean) => Promise<void>;
 }
 
 export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
@@ -49,10 +50,13 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
   onOpenForensics,
   onNavigate,
   onToggleProtection,
+  onToggleEmergencyLockdown,
 }) => {
   const [quickUrl, setQuickUrl] = useState('');
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [lockdownConfirmOpen, setLockdownConfirmOpen] = useState(false);
+  const [lockdownBusy, setLockdownBusy] = useState(false);
 
   const latestScan = scanHistory[0] ?? null;
 
@@ -86,8 +90,95 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
     }
   };
 
+  const lockdownActive = Boolean(settings.emergencyLockdown?.active);
+
   return (
     <div className="space-y-6">
+      {/* Emergency Lockdown Posture Strip */}
+      {onToggleEmergencyLockdown && (
+        <div
+          className={`rounded-xl border p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+            lockdownActive
+              ? 'border-[#FF4D65]/45 bg-[#FF4D65]/10'
+              : 'border-slate-200 dark:border-[#8CA1BC]/16 bg-white dark:bg-[#101B2B]'
+          }`}
+        >
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-[#F2F6FC]">
+              <ShieldAlert
+                className={`w-4 h-4 ${
+                  lockdownActive ? 'text-[#D92D47] dark:text-[#FF4D65]' : 'text-[#0099C7] dark:text-[#20CFFF]'
+                }`}
+              />
+              <span>
+                {lockdownActive
+                  ? 'Emergency Lockdown ACTIVE — Strict Privacy & Local-Only Posture'
+                  : 'Emergency Lockdown Defense'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-[#8CA1BC]">
+              {lockdownActive
+                ? `Activated ${new Date(settings.emergencyLockdown!.activatedAt).toLocaleTimeString()} · Tracker blocking strict, external lookups disabled, and all previous settings saved for 1-click restore.`
+                : 'Immediately enforces strict tracker blocking, real-time web/download/phishing guards, and disables external lookup transmissions without deleting stored data.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {lockdownActive ? (
+              <button
+                type="button"
+                disabled={lockdownBusy}
+                onClick={async () => {
+                  setLockdownBusy(true);
+                  try {
+                    await onToggleEmergencyLockdown(false);
+                  } finally {
+                    setLockdownBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-[#15996C] dark:bg-[#23D69A] text-white dark:text-[#080E18] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+              >
+                {lockdownBusy ? 'Restoring...' : 'Restore Previous Settings'}
+              </button>
+            ) : lockdownConfirmOpen ? (
+              <>
+                <button
+                  type="button"
+                  disabled={lockdownBusy}
+                  onClick={async () => {
+                    setLockdownBusy(true);
+                    try {
+                      await onToggleEmergencyLockdown(true);
+                      setLockdownConfirmOpen(false);
+                    } finally {
+                      setLockdownBusy(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-[#D92D47] dark:bg-[#FF4D65] text-white text-xs font-semibold hover:opacity-90"
+                >
+                  Confirm Activate Lockdown
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLockdownConfirmOpen(false)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-[#8CA1BC]/25 text-xs text-slate-700 dark:text-[#8CA1BC]"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLockdownConfirmOpen(true)}
+                className="px-4 py-2 rounded-lg border border-[#D92D47]/45 text-[#D92D47] dark:text-[#FF4D65] hover:bg-[#FF4D65]/10 text-xs font-semibold transition-colors"
+              >
+                Emergency Lockdown
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Quick Scanner + Current Target Status */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
         <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-[#8CA1BC]/16 bg-white dark:bg-[#101B2B] p-6 flex flex-col justify-between gap-5">

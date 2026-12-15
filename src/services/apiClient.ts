@@ -171,6 +171,9 @@ export async function apiLookupDownloadHash(payload: {
 export async function apiFetchRadarIndicators(): Promise<{
   indicators: ThreatRadarIndicator[];
   sourceAttribution: string[];
+  feedHealth?: import('../types/security').RadarFeedHealth[];
+  dataFreshness?: 'live' | 'cached';
+  deduplicatedCount?: number;
   fetchedAt: string;
   unavailableReason?: string;
 }> {
@@ -183,6 +186,7 @@ export async function apiAnalyzeWithAi(payload: {
   question: string;
   language: AppLanguage;
   consentGranted: boolean;
+  mode?: import('../types/security').AiAnalystMode;
   scanContext?: unknown;
 }): Promise<AiAnalysisStructuredResponse> {
   const resp = await apiFetch('/api/ai/analyze', {

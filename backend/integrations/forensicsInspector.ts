@@ -136,11 +136,15 @@ function extractWebsiteSignalsFromHtml(html: string, pageUrl: string): WebsiteSi
   };
 }
 
-async function inspectTlsCertificate(hostname: string, port = 443): Promise<TlsCertificateInfo> {
+async function inspectTlsCertificate(
+  hostname: string,
+  port = 443,
+  pinnedIp?: string
+): Promise<TlsCertificateInfo> {
   return new Promise((resolve) => {
     const socket = tls.connect(
       {
-        host: hostname,
+        host: pinnedIp || hostname,
         port,
         servername: hostname,
         rejectUnauthorized: false,
@@ -261,10 +265,13 @@ export async function inspectUrlForensics(rawUrl: string): Promise<ForensicNetwo
   let currentUrl = initialParsed.toString();
   let previousDomain = initialDomain;
   let finalResponseHeaders: Headers | null = null;
+  let finalResolvedIp = resolvedIps[0];
   let bodySnippet = '';
 
   for (let step = 1; step <= MAX_REDIRECTS; step++) {
-    const { parsed } = await assertSafeExternalUrl(currentUrl);
+    const safeHop = await assertSafeExternalUrl(currentUrl);
+    const { parsed } = safeHop;
+    finalResolvedIp = safeHop.resolvedIps[0] ?? finalResolvedIp;
     const currentDomain = extractDomainParts(parsed.hostname).domain;
     const isExternalTransition = step > 1 && currentDomain !== previousDomain;
 
@@ -350,7 +357,11 @@ export async function inspectUrlForensics(rawUrl: string): Promise<ForensicNetwo
 
   const [tlsInfo, dnsRdap] = await Promise.all([
     finalParsed.protocol === 'https:'
-      ? inspectTlsCertificate(finalParsed.hostname, finalParsed.port ? Number(finalParsed.port) : 443)
+      ? inspectTlsCertificate(
+          finalParsed.hostname,
+          finalParsed.port ? Number(finalParsed.port) : 443,
+          finalResolvedIp
+        )
       : Promise.resolve<TlsCertificateInfo>({
           available: false,
           note: 'Target does not use HTTPS; no TLS certificate present.',

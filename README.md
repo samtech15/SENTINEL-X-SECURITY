@@ -4,7 +4,8 @@
 
 # SENTINEL X SECURITY — Advanced Intelligence Edition
 
-**Developer & Creator:** SamAbdennourTECH  
+**Developer & Creator:** SamAbdennourTECH ([GitHub Profile](https://github.com/samtech15))  
+**Repository:** [https://github.com/samtech15/SENTINEL-X-SECURITY](https://github.com/samtech15/SENTINEL-X-SECURITY)  
 **Tagline:** DETECT. ANALYZE. PROTECT.  
 **License:** Proprietary — All Rights Reserved (`© 2026 SamAbdennourTECH`)
 

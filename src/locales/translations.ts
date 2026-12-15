@@ -38,6 +38,7 @@ export interface TranslationBundle {
     forensicsSubtitle: string;
     downloadGuardSubtitle: string;
     privacyShieldSubtitle: string;
+    extensionAuditorSubtitle: string;
     radarSubtitle: string;
     aiSubtitle: string;
     socSubtitle: string;
@@ -58,6 +59,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       url_forensics: 'URL Forensics',
       download_guard: 'Download Guard',
       privacy_shield: 'Privacy Shield',
+      extension_auditor: 'Extension Auditor',
       global_threat_radar: 'Global Threat Radar',
       sentinel_ai: 'Sentinel AI',
       soc_command_center: 'SOC Command Center',
@@ -109,6 +111,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       forensicsSubtitle: 'Deep URL investigation, SSRF-safe redirect chain tracing, TLS, DNS/RDAP, and forensic reporting.',
       downloadGuardSubtitle: 'Local SHA-256 hashing, double-extension detection, and consent-gated file reputation checks.',
       privacyShieldSubtitle: 'Disconnect-aligned tracker classification, third-party request telemetry, and blocking policies.',
+      extensionAuditorSubtitle: 'Browser-permitted extension permission auditing, broad host access analysis, and manifest review.',
       radarSubtitle: 'Public cyber threat indicator map with strict geographic precision labeling and source attribution.',
       aiSubtitle: 'Prompt-injection hardened security assistant powered by verified scanner evidence.',
       socSubtitle: 'Security Operations Center event triage, analytics, notification center, and local audit trail.',
@@ -127,6 +130,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       url_forensics: 'Analyse Forensique',
       download_guard: 'Garde Téléchargements',
       privacy_shield: 'Bouclier Vie Privée',
+      extension_auditor: 'Auditeur Extensions',
       global_threat_radar: 'Radar Mondial',
       sentinel_ai: 'Sentinel IA',
       soc_command_center: 'Centre SOC',
@@ -178,6 +182,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       forensicsSubtitle: 'Investigation URL approfondie, traçage de redirections sécurisé, TLS, DNS/RDAP et rapports PDF.',
       downloadGuardSubtitle: 'Hachage SHA-256 local, détection de doubles extensions et vérification de réputation consentie.',
       privacyShieldSubtitle: 'Classification des traceurs Disconnect, requêtes tierces et politiques de blocage.',
+      extensionAuditorSubtitle: 'Audit des permissions d’extensions autorisé par le navigateur, accès hôtes larges et analyse de manifeste.',
       radarSubtitle: 'Carte des indicateurs publics avec précision géographique explicite et attribution des sources.',
       aiSubtitle: 'Assistant cybersécurité protégé contre l’injection de prompt, basé sur les preuves du scanner.',
       socSubtitle: 'Triage des événements SOC, analytique réelle, notifications et piste d’audit locale.',
@@ -196,6 +201,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       url_forensics: 'مختبر التحقيق الرقمي',
       download_guard: 'حماية التنزيلات',
       privacy_shield: 'درع الخصوصية',
+      extension_auditor: 'مدقق الإضافات',
       global_threat_radar: 'رادار التهديدات العالمي',
       sentinel_ai: 'المساعد الذكي Sentinel',
       soc_command_center: 'مركز عمليات SOC',
@@ -247,6 +253,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       forensicsSubtitle: 'تحقيق متعمق للروابط، تتبع التحويلات بأمان، فحص TLS وDNS/RDAP وتقارير PDF.',
       downloadGuardSubtitle: 'حساب SHA-256 محلياً، كشف الامتدادات المزدوجة وفحص السمعة بموافقة المستخدم.',
       privacyShieldSubtitle: 'تصنيف المتتبعات وفق قوائم Disconnect ومراقبة طلبات الطرف الثالث.',
+      extensionAuditorSubtitle: 'تدقيق أذونات الإضافات ضمن صلاحيات المتصفح، كشف الوصول الواسع للنطاقات وفحص ملفات Manifest.',
       radarSubtitle: 'خريطة مؤشرات التهديد العالمية مع توضيح دقة الموقع الجغرافي ونسب المصادر.',
       aiSubtitle: 'مساعد أمني محصن ضد حقن الأوامر يعتمد على نتائج الفحص الفعلية.',
       socSubtitle: 'إدارة حوادث مركز العمليات الأمنية، الإحصاءات الفعلية، التنبيهات وسجل التدقيق.',
