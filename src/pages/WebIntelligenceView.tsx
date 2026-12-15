@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { FileSearch, Globe, Search, ShieldAlert } from 'lucide-react';
 import type { TranslationBundle } from '../locales/translations';
+import { calculateSafetyScore, getRiskVisualPalette } from '../scanners/safetyScore';
 import type { SecurityScanResult, SentinelSettings } from '../types/security';
 import { RiskIndicator } from '../components/RiskIndicator';
 
@@ -106,17 +107,34 @@ export const WebIntelligenceView: React.FC<WebIntelligenceViewProps> = ({
           {/* Verdict Summary */}
           <div className="rounded-xl border border-slate-200 dark:border-[#8CA1BC]/16 bg-white dark:bg-[#101B2B] p-6 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-2 min-w-0">
                 <div className="flex flex-wrap items-center gap-3">
                   <RiskIndicator level={latestScan.riskLevel} label={t.riskLevels[latestScan.riskLevel]} />
                   <span aria-hidden="true" className="text-slate-400">·</span>
-                  <span className="text-xs font-mono text-slate-600 dark:text-[#8CA1BC]">
-                    {t.scanStatuses[latestScan.status]}
+                  <span
+                    className={`text-sm font-mono font-bold tabular-nums ${
+                      getRiskVisualPalette(latestScan.riskLevel).textClass
+                    }`}
+                  >
+                    {calculateSafetyScore(latestScan.riskScore)}% Safety
                   </span>
                   <span aria-hidden="true" className="text-slate-400">·</span>
                   <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-[#8CA1BC]">
                     Risk Index {latestScan.riskScore}/100 · Confidence {latestScan.confidence}%
                   </span>
+                  <span aria-hidden="true" className="text-slate-400">·</span>
+                  <span className="text-xs font-mono text-slate-600 dark:text-[#8CA1BC]">
+                    {t.scanStatuses[latestScan.status]}
+                  </span>
+                </div>
+                <div className="h-1.5 max-w-md rounded-full bg-slate-200 dark:bg-[#080E18] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.max(4, calculateSafetyScore(latestScan.riskScore))}%`,
+                      backgroundColor: getRiskVisualPalette(latestScan.riskLevel).hex,
+                    }}
+                  />
                 </div>
                 <div className="font-mono text-sm text-slate-900 dark:text-[#F2F6FC] break-all">
                   {latestScan.normalizedUrl}

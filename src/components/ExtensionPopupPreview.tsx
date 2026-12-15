@@ -12,6 +12,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { calculateSafetyScore, getRiskVisualPalette } from '../scanners/safetyScore';
 import type { NavSection, SecurityScanResult, SentinelSettings } from '../types/security';
 import { GitHubIcon } from './GitHubIcon';
 import { RiskIndicator } from './RiskIndicator';
@@ -52,15 +53,19 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
 
   const isAr = settings.language === 'ar';
 
-  // Auto-calculate Safety % when popup preview opens without an existing scan
+  // Sync active target and auto-calculate Safety % whenever the preview opens without a fresh matching scan
   useEffect(() => {
-    if (open && settings.extensionEnabled && !latestScan && !busy) {
-      const target = urlInput || defaultUrl;
+    if (!open) return;
+    const target = latestScan?.normalizedUrl || urlInput || defaultUrl;
+    if (latestScan?.normalizedUrl && latestScan.normalizedUrl !== urlInput) {
+      setUrlInput(latestScan.normalizedUrl);
+    }
+    if (settings.extensionEnabled && !latestScan && !busy) {
       setBusy(true);
       void onQuickScan(target).finally(() => setBusy(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, latestScan?.id]);
 
   if (!open) return null;
 
@@ -85,9 +90,8 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
     }
   };
 
-  const safetyScore = latestScan
-    ? Math.max(0, Math.min(100, 100 - Math.round(latestScan.riskScore)))
-    : null;
+  const safetyScore = latestScan ? calculateSafetyScore(latestScan.riskScore) : null;
+  const safetyColorHex = latestScan ? getRiskVisualPalette(latestScan.riskLevel).hex : '#23D69A';
 
   return (
     <div
@@ -206,10 +210,17 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
           ) : (
             <>
               {/* Active Target Safety % + Risk % */}
-              <div className="p-3.5 rounded-lg bg-[#101B2B] border border-[#8CA1BC]/15 space-y-2">
+              <div className="p-3.5 rounded-lg bg-[#101B2B] border border-[#8CA1BC]/15 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   {safetyScore !== null ? (
-                    <span className="px-2 py-0.5 rounded-md bg-[#23D69A]/15 border border-[#23D69A]/40 font-mono text-sm font-extrabold text-[#23D69A] tabular-nums">
+                    <span
+                      className="px-2.5 py-0.5 rounded-md border font-mono text-sm font-extrabold tabular-nums"
+                      style={{
+                        color: safetyColorHex,
+                        borderColor: `${safetyColorHex}55`,
+                        backgroundColor: `${safetyColorHex}18`,
+                      }}
+                    >
                       {safetyScore}% {isAr ? 'أمان' : 'Safety'}
                     </span>
                   ) : (
@@ -219,16 +230,33 @@ export const ExtensionPopupPreview: React.FC<ExtensionPopupPreviewProps> = ({
                   )}
                   {latestScan ? <RiskIndicator level={latestScan.riskLevel} /> : null}
                 </div>
+                {safetyScore !== null && (
+                  <div className="h-1.5 w-full rounded-full bg-[#080E18] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(4, safetyScore)}%`,
+                        backgroundColor: safetyColorHex,
+                      }}
+                    />
+                  </div>
+                )}
                 <div className="font-mono text-xs text-[#F2F6FC] truncate" dir="ltr">
                   {latestScan ? latestScan.normalizedUrl : urlInput}
                 </div>
                 {latestScan && (
                   <div className="flex items-center gap-2 text-[11px] text-[#8CA1BC] font-mono tabular-nums">
-                    <span className="text-[#20CFFF] font-bold">{latestScan.riskScore}% Risk</span>
+                    <span style={{ color: safetyColorHex }} className="font-bold">
+                      {latestScan.riskScore}% {isAr ? 'خطر' : 'Risk'}
+                    </span>
                     <span aria-hidden="true">·</span>
-                    <span>Confidence {latestScan.confidence}%</span>
+                    <span>
+                      {isAr ? `الثقة ${latestScan.confidence}%` : `Confidence ${latestScan.confidence}%`}
+                    </span>
                     <span aria-hidden="true">·</span>
-                    <span>{latestScan.evidence.length} indicator(s)</span>
+                    <span>
+                      {latestScan.evidence.length} {isAr ? 'مؤشر' : 'indicator(s)'}
+                    </span>
                   </div>
                 )}
               </div>

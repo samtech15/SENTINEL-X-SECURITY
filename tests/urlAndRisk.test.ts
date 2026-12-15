@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { correlateThreatIntelligence } from '../src/intelligence/correlationEngine';
 import { calibrateRiskClassification } from '../src/scanners/riskEngine';
+import { calculateSafetyScore, formatToolbarBadge } from '../src/scanners/safetyScore';
 import { extractDomainParts, normalizeAndAnalyzeUrl } from '../src/scanners/urlIntelligence';
 
 describe('URL Intelligence & Normalization', () => {
@@ -46,12 +47,15 @@ describe('URL Intelligence & Normalization', () => {
 });
 
 describe('Risk Classification & Correlation Engine', () => {
-  it('distinguishes inconclusive vs unavailable vs no known threat', () => {
+  it('shows 100% safety unless a local risk indicator fires and distinguishes unavailable vs inconclusive vs clean', () => {
     const unavailable = calibrateRiskClassification([], 'balanced', {
       allProvidersFailed: true,
       urlValid: true,
     });
     expect(unavailable.status).toBe('UNAVAILABLE');
+    expect(unavailable.riskLevel).toBe('SAFE_SIGNALS');
+    expect(unavailable.riskScore).toBe(0);
+    expect(calculateSafetyScore(unavailable.riskScore)).toBe(100);
 
     const localOnly = calibrateRiskClassification([], 'balanced', {
       hasExternalProviderSuccess: false,
@@ -59,12 +63,22 @@ describe('Risk Classification & Correlation Engine', () => {
     });
     expect(localOnly.status).toBe('INCONCLUSIVE');
     expect(localOnly.riskLevel).toBe('SAFE_SIGNALS');
+    expect(calculateSafetyScore(localOnly.riskScore)).toBe(100);
 
     const checkedClean = calibrateRiskClassification([], 'balanced', {
       hasExternalProviderSuccess: true,
       urlValid: true,
     });
     expect(checkedClean.status).toBe('NO_KNOWN_THREAT');
+    expect(calculateSafetyScore(checkedClean.riskScore)).toBe(100);
+
+    const badgeSafe = formatToolbarBadge('SAFE_SIGNALS', 0);
+    expect(badgeSafe.text).toBe('100%');
+    expect(badgeSafe.safetyScore).toBe(100);
+
+    const badgeCrit = formatToolbarBadge('CRITICAL_RISK', 92);
+    expect(badgeCrit.text).toBe('8%');
+    expect(badgeCrit.safetyScore).toBe(8);
   });
 
   it('deduplicates repeated indicators and handles provider errors gracefully', () => {

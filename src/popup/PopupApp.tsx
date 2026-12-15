@@ -28,6 +28,7 @@ import { SentinelLogo } from '../components/SentinelLogo';
 import { inspectDownloadItem } from '../downloads/downloadGuard';
 import { correlateThreatIntelligence } from '../intelligence/correlationEngine';
 import { TRANSLATIONS } from '../locales/translations';
+import { calculateSafetyScore, getRiskVisualPalette } from '../scanners/safetyScore';
 import { extractDomainParts } from '../scanners/urlIntelligence';
 import { activateEmergencyLockdown, restoreFromEmergencyLockdown } from '../security/emergencyLockdown';
 import { apiLookupDownloadHash, apiScanUrl } from '../services/apiClient';
@@ -36,26 +37,11 @@ import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../storage/setting
 import type {
   DownloadInspectionRecord,
   PrivacySiteReport,
-  RiskLevel,
   SecurityScanResult,
   SentinelSettings,
 } from '../types/security';
 
 const DOWNLOAD_CACHE_KEY = 'sentinelx_downloads';
-
-function riskPercentColor(level: RiskLevel): string {
-  switch (level) {
-    case 'CRITICAL_RISK':
-    case 'HIGH_RISK':
-      return '#FF4D65';
-    case 'MEDIUM_RISK':
-      return '#FFB547';
-    case 'LOW_RISK':
-      return '#20CFFF';
-    default:
-      return '#23D69A';
-  }
-}
 
 export const PopupApp: React.FC = () => {
   const [settings, setSettings] = useState<SentinelSettings>(DEFAULT_SETTINGS);
@@ -122,8 +108,17 @@ export const PopupApp: React.FC = () => {
               // ignore
             }
 
-            if (tab?.id !== undefined && tabScans?.[String(tab.id)]?.target === tabUrl) {
-              setScanResult(tabScans[String(tab.id)]);
+            const cached = tab?.id !== undefined ? tabScans?.[String(tab.id)] : undefined;
+            const isLegacyStale = Boolean(
+              cached && cached.status === 'UNAVAILABLE' && cached.evidence.length === 0 && cached.riskScore > 0
+            );
+            if (cached && cached.target === tabUrl && !isLegacyStale) {
+              setScanResult(cached);
+              if (tab?.id !== undefined && s.extensionEnabled && chrome.runtime?.sendMessage) {
+                chrome.runtime.sendMessage({ type: 'SYNC_TAB_SCAN', tabId: tab.id, scan: cached }, () => {
+                  void chrome.runtime.lastError;
+                });
+              }
             } else {
               const localScan = correlateThreatIntelligence({
                 targetUrl: tabUrl,
@@ -135,6 +130,9 @@ export const PopupApp: React.FC = () => {
               setScanResult(localScan);
 
               if (tab?.id !== undefined && s.extensionEnabled && chrome.runtime?.sendMessage) {
+                chrome.runtime.sendMessage({ type: 'SYNC_TAB_SCAN', tabId: tab.id, scan: localScan }, () => {
+                  void chrome.runtime.lastError;
+                });
                 chrome.runtime.sendMessage(
                   { type: 'SCAN_TAB_NOW', tabId: tab.id, url: tabUrl, deepRemote: false },
                   (resp) => {
@@ -152,7 +150,31 @@ export const PopupApp: React.FC = () => {
         });
       }
     })();
-  }, []);
+
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      const listener = (
+        changes: Record<string, chrome.storage.StorageChange>,
+        areaName: string
+      ) => {
+        if (areaName !== 'local') return;
+        if (changes.sentinelx_tab_scans?.newValue && activeTabId !== undefined) {
+          const updatedMap = changes.sentinelx_tab_scans.newValue as Record<string, SecurityScanResult>;
+          const nextScan = updatedMap[String(activeTabId)];
+          if (nextScan) setScanResult(nextScan);
+        }
+      };
+      chrome.storage.onChanged.addListener(listener);
+      return () => chrome.storage.onChanged.removeListener(listener);
+    }
+    return undefined;
+  }, [activeTabId]);
+
+  const syncScanToTabBadge = (tabId: number | undefined, scan: SecurityScanResult) => {
+    if (tabId === undefined || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    chrome.runtime.sendMessage({ type: 'SYNC_TAB_SCAN', tabId, scan }, () => {
+      void chrome.runtime.lastError;
+    });
+  };
 
   const runDeepScan = async (targetUrl: string, deepRemote = true) => {
     const clean = targetUrl.trim();
@@ -201,9 +223,13 @@ export const PopupApp: React.FC = () => {
           blacklist: settings.blacklist,
           enabledProviders: settings.enabledProviders,
           consentGranted: deepRemote || settings.externalThreatLookupsConsent,
-          inspectWebsite: false,
+          inspectWebsite: true,
         });
         setScanResult(remote);
+        await putRecord('scan_history', remote as unknown as Record<string, unknown>);
+        if (clean === activeUrl) {
+          syncScanToTabBadge(activeTabId, remote);
+        }
       } catch {
         const local = correlateThreatIntelligence({
           targetUrl: clean,
@@ -213,6 +239,10 @@ export const PopupApp: React.FC = () => {
           externalProviders: [],
         });
         setScanResult(local);
+        await putRecord('scan_history', local as unknown as Record<string, unknown>);
+        if (clean === activeUrl) {
+          syncScanToTabBadge(activeTabId, local);
+        }
         setScanError(
           isAr
             ? 'تعذر الاتصال بالخادم الحي، تم تنفيذ الفحص المحلي بنجاح.'
@@ -372,7 +402,8 @@ export const PopupApp: React.FC = () => {
   const siteExceptionActive = privacyReport
     ? settings.trackerExceptions.includes(privacyReport.siteDomain)
     : false;
-  const riskPctColor = scanResult ? riskPercentColor(scanResult.riskLevel) : '#23D69A';
+  const safetyScore = scanResult ? calculateSafetyScore(scanResult.riskScore) : null;
+  const riskPctColor = scanResult ? getRiskVisualPalette(scanResult.riskLevel).hex : '#23D69A';
 
   return (
     <div className="w-[410px] max-h-[600px] overflow-y-auto bg-[#080E18] text-[#F2F6FC] p-4 space-y-3 text-xs">
@@ -581,7 +612,14 @@ export const PopupApp: React.FC = () => {
                         {inspectedFile.filename}
                       </span>
                     </div>
-                    <RiskIndicator level={inspectedFile.riskLevel} />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {typeof inspectedFile.riskScore === 'number' && (
+                        <span className="font-mono text-[10px] tabular-nums text-[#8CA1BC]">
+                          {calculateSafetyScore(inspectedFile.riskScore)}% / {inspectedFile.riskScore}%
+                        </span>
+                      )}
+                      <RiskIndicator level={inspectedFile.riskLevel} />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
@@ -696,7 +734,7 @@ export const PopupApp: React.FC = () => {
               )}
 
               {/* Active Site Safety % + Risk % + Toggleable Deep Scan Drawer */}
-              {scanResult ? (
+              {scanResult && safetyScore !== null ? (
                 <div className="p-3.5 rounded-xl bg-[#101B2B] border border-[#8CA1BC]/16 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -708,12 +746,12 @@ export const PopupApp: React.FC = () => {
                           backgroundColor: `${riskPctColor}18`,
                         }}
                       >
-                        <span>{Math.max(0, Math.min(100, 100 - Math.round(scanResult.riskScore)))}%</span>
+                        <span>{safetyScore}%</span>
                         <span className="text-[10px] font-semibold opacity-90">
                           {isAr ? 'أمان' : 'Safety'}
                         </span>
                       </div>
-                      <span className="text-[10px] font-mono text-[#8CA1BC]">
+                      <span className="text-[10px] font-mono tabular-nums text-[#8CA1BC]">
                         ({isAr ? `الخطر ${scanResult.riskScore}%` : `${scanResult.riskScore}% Risk`})
                       </span>
                       <RiskIndicator level={scanResult.riskLevel} />
@@ -733,7 +771,7 @@ export const PopupApp: React.FC = () => {
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
-                        width: `${Math.max(4, Math.min(100, 100 - Math.round(scanResult.riskScore)))}%`,
+                        width: `${Math.max(4, safetyScore)}%`,
                         backgroundColor: riskPctColor,
                       }}
                     />

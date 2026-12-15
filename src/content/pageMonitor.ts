@@ -548,9 +548,10 @@ function renderHud(): void {
     const wt = document.createElement('div');
     wt.className = 'sx-warn-t';
     const wTitle = document.createElement('span');
+    const warnSafety = Math.max(0, Math.min(100, 100 - Math.round(scan.riskScore)));
     wTitle.textContent = isAr
-      ? `تحذير تصيد واختراق محتمل (${scan.riskScore}%)`
-      : `LIVE ANTI-PHISHING ALERT (${scan.riskScore}% Risk)`;
+      ? `تحذير تصيد واختراق محتمل (الأمان ${warnSafety}% · الخطر ${scan.riskScore}%)`
+      : `LIVE ANTI-PHISHING ALERT (Safety ${warnSafety}% · ${scan.riskScore}% Risk)`;
 
     const wDismiss = document.createElement('button');
     wDismiss.type = 'button';
@@ -791,7 +792,9 @@ function renderHud(): void {
 
   const meta = document.createElement('span');
   meta.className = 'sx-meta';
-  meta.textContent = `${scan.evidence.length} ind`;
+  meta.textContent = isAr
+    ? `الخطر ${scan.riskScore}% · ${scan.evidence.length}`
+    : `${scan.riskScore}% Risk · ${scan.evidence.length} ind`;
 
   const deepBtn = document.createElement('button');
   deepBtn.type = 'button';
@@ -869,6 +872,11 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === 'REQUEST_PAGE_SIGNALS') {
       sendResponse(collectPassivePageSignals());
+      return false;
+    }
+    if (message?.type === 'TAB_SCAN_UPDATED' && message.scan) {
+      latestHudScan = message.scan as SecurityScanResult;
+      renderHud();
       return false;
     }
     if (message?.type === 'EXTENSION_POWER_CHANGED') {

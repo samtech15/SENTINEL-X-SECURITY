@@ -1,10 +1,15 @@
 import { inspectDownloadItem } from '../downloads/downloadGuard';
-import { correlateThreatIntelligence, type ExternalProviderHit } from '../intelligence/correlationEngine';
+import {
+  correlateThreatIntelligence,
+  type ExternalProviderHit,
+  type ForensicRiskSignals,
+} from '../intelligence/correlationEngine';
 import { DISCONNECT_TRACKER_RULES, buildPrivacySiteReport } from '../privacy/privacyShield';
+import { calculateSafetyScore, formatToolbarBadge } from '../scanners/safetyScore';
 import { extractDomainParts } from '../scanners/urlIntelligence';
 import { activateEmergencyLockdown, restoreFromEmergencyLockdown } from '../security/emergencyLockdown';
 import { buildNotification, buildSocEventFromScan, createAuditEntry } from '../security/socManager';
-import { apiScanUrl } from '../services/apiClient';
+import { apiInspectForensics, apiScanUrl } from '../services/apiClient';
 import { getAllRecords, putRecord } from '../storage/indexedDb';
 import { loadSettings, saveSettings } from '../storage/settingsStore';
 import type {
@@ -133,23 +138,55 @@ async function recordSocAndAlerts(
   }
 }
 
-function badgeForRisk(
-  level: SecurityScanResult['riskLevel'],
-  riskScore: number
-): { text: string; color: string } {
-  const safetyPct = Math.max(0, Math.min(100, 100 - Math.round(riskScore)));
-  const text = `${safetyPct}%`;
-  switch (level) {
-    case 'CRITICAL_RISK':
-      return { text, color: '#FF4D65' };
-    case 'HIGH_RISK':
-      return { text, color: '#FF4D65' };
-    case 'MEDIUM_RISK':
-      return { text, color: '#FFB547' };
-    case 'LOW_RISK':
-      return { text, color: '#20CFFF' };
-    default:
-      return { text, color: '#23D69A' };
+async function applyTabBadge(
+  tabId: number,
+  scan: SecurityScanResult | null,
+  options: { extensionEnabled: boolean; realTimeProtection?: boolean; isHttpUrl: boolean }
+): Promise<void> {
+  try {
+    if (!options.extensionEnabled) {
+      await chrome.action.setBadgeText({ tabId, text: 'OFF' });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#475569' });
+      await chrome.action.setBadgeTextColor?.({ tabId, color: '#FFFFFF' });
+      await chrome.action.setTitle({
+        tabId,
+        title: 'SENTINEL X SECURITY — Extension Turned Off (Standby)',
+      });
+      return;
+    }
+
+    if (!options.isHttpUrl) {
+      await chrome.action.setBadgeText({ tabId, text: '' });
+      await chrome.action.setTitle({
+        tabId,
+        title: 'SENTINEL X SECURITY — Browser System Page',
+      });
+      return;
+    }
+
+    if (!scan) {
+      if (options.realTimeProtection === false) {
+        await chrome.action.setBadgeText({ tabId, text: '--' });
+        await chrome.action.setBadgeBackgroundColor({ tabId, color: '#475569' });
+        await chrome.action.setBadgeTextColor?.({ tabId, color: '#FFFFFF' });
+        await chrome.action.setTitle({
+          tabId,
+          title: 'SENTINEL X: Real-Time Web Guard Paused — Click to run Deep Scan',
+        });
+      }
+      return;
+    }
+
+    const badge = formatToolbarBadge(scan.riskLevel, scan.riskScore);
+    await chrome.action.setBadgeText({ tabId, text: badge.text });
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
+    await chrome.action.setBadgeTextColor?.({ tabId, color: badge.textColor });
+    await chrome.action.setTitle({
+      tabId,
+      title: `SENTINEL X: ${badge.safetyScore}% Safety (${badge.riskScore}% Risk · ${scan.riskLevel.replace('_', ' ')}) — Click to verify with Deep Scan`,
+    });
+  } catch {
+    // Tab may have closed mid-update
   }
 }
 
@@ -164,32 +201,45 @@ function toExternalProviderHits(remoteScan: SecurityScanResult): ExternalProvide
   }));
 }
 
+function isLegacyUnverifiedPenalty(scan: SecurityScanResult | undefined): boolean {
+  return Boolean(
+    scan &&
+      scan.status === 'UNAVAILABLE' &&
+      scan.evidence.length === 0 &&
+      scan.riskScore > 0
+  );
+}
+
 async function evaluateTabUrl(
   tabId: number,
   url: string,
   signals?: WebsiteSignals,
   forceDeepRemote = false
 ): Promise<SecurityScanResult | null> {
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
-    return null;
-  }
+  const isHttp = url.startsWith('http://') || url.startsWith('https://');
   const settings = await loadSettings();
+
   if (!settings.extensionEnabled) {
-    try {
-      await chrome.action.setBadgeText({ tabId, text: 'OFF' });
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#475569' });
-      await chrome.action.setTitle({
-        tabId,
-        title: 'SENTINEL X SECURITY — Extension Turned Off (Standby)',
-      });
-    } catch {
-      // Ignore closed tab
-    }
+    await applyTabBadge(tabId, null, { extensionEnabled: false, isHttpUrl: isHttp });
     return null;
   }
-  if (!settings.realTimeProtection && !forceDeepRemote) return null;
+
+  if (!isHttp) {
+    await applyTabBadge(tabId, null, { extensionEnabled: true, isHttpUrl: false });
+    return null;
+  }
+
+  if (!settings.realTimeProtection && !forceDeepRemote) {
+    await applyTabBadge(tabId, null, {
+      extensionEnabled: true,
+      realTimeProtection: false,
+      isHttpUrl: true,
+    });
+    return null;
+  }
 
   let externalProviders: ExternalProviderHit[] = [];
+  let forensicSignals: ForensicRiskSignals | undefined;
   const shouldQueryRemote =
     (settings.externalThreatLookupsConsent || forceDeepRemote) && settings.phishingDetection;
 
@@ -197,6 +247,41 @@ async function evaluateTabUrl(
     const cachedRemote = recentBackendScanByUrl.get(url);
     if (!forceDeepRemote && cachedRemote && Date.now() - cachedRemote.ts < 3 * 60 * 1000) {
       externalProviders = toExternalProviderHits(cachedRemote.scan);
+    } else if (forceDeepRemote) {
+      try {
+        const investigation = await apiInspectForensics({
+          url,
+          sensitivity: settings.scanSensitivity,
+          whitelist: settings.whitelist,
+          blacklist: settings.blacklist,
+          enabledProviders: settings.enabledProviders,
+          consentGranted: settings.externalThreatLookupsConsent || forceDeepRemote,
+        });
+        recentBackendScanByUrl.set(url, { scan: investigation.scanResult, ts: Date.now() });
+        externalProviders = toExternalProviderHits(investigation.scanResult);
+        forensicSignals = {
+          redirectChain: investigation.redirectChain,
+          tlsInfo: investigation.tlsInfo,
+          dnsRdap: investigation.dnsRdap,
+          securityHeaders: investigation.securityHeaders,
+        };
+      } catch {
+        try {
+          const remoteScan = await apiScanUrl({
+            url,
+            sensitivity: settings.scanSensitivity,
+            whitelist: settings.whitelist,
+            blacklist: settings.blacklist,
+            enabledProviders: settings.enabledProviders,
+            consentGranted: settings.externalThreatLookupsConsent || forceDeepRemote,
+            inspectWebsite: true,
+          });
+          recentBackendScanByUrl.set(url, { scan: remoteScan, ts: Date.now() });
+          externalProviders = toExternalProviderHits(remoteScan);
+        } catch {
+          // Backend offline or target private — local correlation computes 100% unless indicators fire
+        }
+      }
     } else {
       try {
         const remoteScan = await apiScanUrl({
@@ -205,7 +290,7 @@ async function evaluateTabUrl(
           whitelist: settings.whitelist,
           blacklist: settings.blacklist,
           enabledProviders: settings.enabledProviders,
-          consentGranted: settings.externalThreatLookupsConsent || forceDeepRemote,
+          consentGranted: settings.externalThreatLookupsConsent,
           inspectWebsite: false,
         });
         recentBackendScanByUrl.set(url, { scan: remoteScan, ts: Date.now() });
@@ -223,6 +308,7 @@ async function evaluateTabUrl(
     blacklist: settings.blacklist,
     externalProviders,
     websiteSignals: signals,
+    forensicSignals,
   });
 
   await saveTabScan(tabId, scan);
@@ -233,17 +319,16 @@ async function evaluateTabUrl(
     settings.notificationsSilent
   );
 
-  const safetyScore = Math.max(0, Math.min(100, 100 - Math.round(scan.riskScore)));
-  const badge = badgeForRisk(scan.riskLevel, scan.riskScore);
+  await applyTabBadge(tabId, scan, {
+    extensionEnabled: true,
+    realTimeProtection: settings.realTimeProtection,
+    isHttpUrl: true,
+  });
+
   try {
-    await chrome.action.setBadgeText({ tabId, text: badge.text });
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
-    await chrome.action.setTitle({
-      tabId,
-      title: `SENTINEL X: ${safetyScore}% Safety (${scan.riskScore}% Risk · ${scan.riskLevel.replace('_', ' ')}) — Click to verify with Deep Scan`,
-    });
+    await chrome.tabs.sendMessage(tabId, { type: 'TAB_SCAN_UPDATED', scan });
   } catch {
-    // Tab may have closed mid-scan
+    // Ignore tabs without active content script
   }
 
   return scan;
@@ -316,10 +401,12 @@ async function countThirdPartyCookiesForDomain(siteDomain: string, pageUrl: stri
 
 async function evaluateAllOpenTabsOnStartup(): Promise<void> {
   try {
-    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (activeTab?.id !== undefined && activeTab.url) {
-      await evaluateTabUrl(activeTab.id, activeTab.url);
-    }
+    const tabs = await chrome.tabs.query({});
+    await Promise.all(
+      tabs
+        .filter((t) => t.id !== undefined && Boolean(t.url))
+        .map((t) => evaluateTabUrl(t.id!, t.url!))
+    );
   } catch {
     // Ignore restricted/no-tab contexts
   }
@@ -350,6 +437,7 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.sentinel_x_settings_v1) {
     void syncDeclarativeTrackerRules();
+    void evaluateAllOpenTabsOnStartup();
   }
 });
 
@@ -413,27 +501,29 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
-      return;
-    }
     const settings = await loadSettings();
-    if (!settings.extensionEnabled) {
-      await chrome.action.setBadgeText({ tabId, text: 'OFF' });
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#475569' });
+    const isHttp = Boolean(
+      tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://'))
+    );
+
+    if (!settings.extensionEnabled || !isHttp || !tab.url) {
+      await applyTabBadge(tabId, null, {
+        extensionEnabled: settings.extensionEnabled,
+        realTimeProtection: settings.realTimeProtection,
+        isHttpUrl: isHttp,
+      });
       return;
     }
+
     const existing = (await chrome.storage.local.get(TAB_SCAN_CACHE_KEY))[TAB_SCAN_CACHE_KEY] as
       | Record<string, SecurityScanResult>
       | undefined;
     const cached = existing?.[String(tabId)];
-    if (cached && cached.target === tab.url) {
-      const safetyScore = Math.max(0, Math.min(100, 100 - Math.round(cached.riskScore)));
-      const badge = badgeForRisk(cached.riskLevel, cached.riskScore);
-      await chrome.action.setBadgeText({ tabId, text: badge.text });
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
-      await chrome.action.setTitle({
-        tabId,
-        title: `SENTINEL X: ${safetyScore}% Safety (${cached.riskScore}% Risk · ${cached.riskLevel.replace('_', ' ')}) — Click to verify with Deep Scan`,
+    if (cached && cached.target === tab.url && !isLegacyUnverifiedPenalty(cached)) {
+      await applyTabBadge(tabId, cached, {
+        extensionEnabled: true,
+        realTimeProtection: settings.realTimeProtection,
+        isHttpUrl: true,
       });
     } else {
       void evaluateTabUrl(tabId, tab.url);
@@ -604,10 +694,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === 'REPORT_FALSE_POSITIVE') {
-    const { domain, url } = message as { domain?: string; url?: string };
+  if (message?.type === 'SYNC_TAB_SCAN') {
+    const { tabId, scan } = message as { tabId?: number; scan?: SecurityScanResult };
     (async () => {
-      const cleanDomain = extractDomainParts((domain || '').trim().toLowerCase()).domain || (domain || '').trim().toLowerCase();
+      if (tabId === undefined || !scan) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const settings = await loadSettings();
+      await saveTabScan(tabId, scan);
+      await applyTabBadge(tabId, scan, {
+        extensionEnabled: settings.extensionEnabled,
+        realTimeProtection: settings.realTimeProtection,
+        isHttpUrl: true,
+      });
+      try {
+        await chrome.tabs.sendMessage(tabId, { type: 'TAB_SCAN_UPDATED', scan });
+      } catch {
+        // Ignore if page has no content script
+      }
+      sendResponse({ ok: true, safetyScore: calculateSafetyScore(scan.riskScore) });
+    })();
+    return true;
+  }
+
+  if (message?.type === 'REPORT_FALSE_POSITIVE') {
+    const { domain, url, tabId } = message as { domain?: string; url?: string; tabId?: number };
+    (async () => {
+      const cleanDomain =
+        extractDomainParts((domain || '').trim().toLowerCase()).domain ||
+        (domain || '').trim().toLowerCase();
       if (!cleanDomain) {
         sendResponse({ ok: false });
         return;
@@ -625,8 +741,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await putRecord('audit_trail', audit as unknown as Record<string, unknown>);
 
       let scan: SecurityScanResult | null = null;
-      if (sender.tab?.id !== undefined && sender.tab.url) {
-        scan = await evaluateTabUrl(sender.tab.id, sender.tab.url, undefined, false);
+      const targetTabId = sender.tab?.id ?? tabId;
+      const targetUrl = sender.tab?.url ?? url;
+      if (targetTabId !== undefined && targetUrl) {
+        scan = await evaluateTabUrl(targetTabId, targetUrl, undefined, false);
       }
       sendResponse({ ok: true, scan });
     })();

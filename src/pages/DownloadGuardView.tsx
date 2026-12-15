@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, Download, FileWarning, ShieldCheck, Upload } from 'lucide-react';
 import { buildDownloadAnalysisReport, inspectDownloadItem } from '../downloads/downloadGuard';
 import type { TranslationBundle } from '../locales/translations';
+import { calculateSafetyScore, getRiskVisualPalette } from '../scanners/safetyScore';
 import { apiLookupDownloadHash } from '../services/apiClient';
 import type { DownloadInspectionRecord, SentinelSettings } from '../types/security';
 import { RiskIndicator } from '../components/RiskIndicator';
@@ -261,7 +262,10 @@ export const DownloadGuardView: React.FC<DownloadGuardViewProps> = ({
                     <RiskIndicator level={rec.riskLevel} />
                     {typeof rec.riskScore === 'number' && (
                       <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-[#8CA1BC]">
-                        Risk {rec.riskScore}/100
+                        <span className={`font-bold ${getRiskVisualPalette(rec.riskLevel).textClass}`}>
+                          {calculateSafetyScore(rec.riskScore)}% Safety
+                        </span>{' '}
+                        · Risk {rec.riskScore}/100
                       </span>
                     )}
                   </div>

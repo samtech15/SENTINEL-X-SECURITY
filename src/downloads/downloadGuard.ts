@@ -239,7 +239,7 @@ export async function inspectDownloadItem(input: {
   }
 
   let riskLevel: RiskLevel = 'SAFE_SIGNALS';
-  let riskScore = 5;
+  let riskScore = 0;
   let status: ScanStatus = 'NO_KNOWN_THREAT';
 
   if (extCheck.doubleExtensionDetected || input.filename.includes('\u202e') || hiddenExecutable) {
@@ -255,7 +255,7 @@ export async function inspectDownloadItem(input: {
     riskScore = 48;
     status = 'INCONCLUSIVE';
   } else if (!input.fileBuffer) {
-    riskScore = 15;
+    riskScore = 0;
     status = 'INCONCLUSIVE';
   }
 

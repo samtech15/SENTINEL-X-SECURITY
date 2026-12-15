@@ -65,11 +65,12 @@ export function calibrateRiskClassification(
 
   if (options?.allProvidersFailed && deduplicatedEvidence.length === 0) {
     return {
-      riskLevel: 'LOW_RISK',
-      riskScore: 15,
+      riskLevel: 'SAFE_SIGNALS',
+      riskScore: 0,
       confidence: 20,
       status: 'UNAVAILABLE',
-      recommendedAction: 'External threat intelligence providers were unavailable. Treat unknown links cautiously.',
+      recommendedAction:
+        'Local inspection found no threat indicators (100% local safety), though external threat intelligence providers were unavailable.',
       deduplicatedEvidence,
     };
   }

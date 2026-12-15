@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { TranslationBundle } from '../locales/translations';
+import { calculateSafetyScore, getRiskVisualPalette } from '../scanners/safetyScore';
 import type {
   DownloadInspectionRecord,
   NavSection,
@@ -254,6 +255,14 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <RiskIndicator level={latestScan.riskLevel} label={t.riskLevels[latestScan.riskLevel]} />
                   <span aria-hidden="true" className="text-slate-400 dark:text-[#8CA1BC]">·</span>
+                  <span
+                    className={`text-xs font-mono font-bold tabular-nums ${
+                      getRiskVisualPalette(latestScan.riskLevel).textClass
+                    }`}
+                  >
+                    {calculateSafetyScore(latestScan.riskScore)}% Safety
+                  </span>
+                  <span aria-hidden="true" className="text-slate-400 dark:text-[#8CA1BC]">·</span>
                   <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-[#8CA1BC]">
                     Risk Index {latestScan.riskScore}/100 · Confidence {latestScan.confidence}%
                   </span>
@@ -434,6 +443,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                   <tr className="border-b border-slate-200 dark:border-[#8CA1BC]/12 text-xs text-slate-500 dark:text-[#8CA1BC]">
                     <th className="py-3 px-6 font-medium">Target</th>
                     <th className="py-3 px-4 font-medium">Classification</th>
+                    <th className="py-3 px-4 font-medium text-right">Safety %</th>
                     <th className="py-3 px-4 font-medium text-right">Risk Index</th>
                     <th className="py-3 px-4 font-medium text-right">Scanned</th>
                     <th className="py-3 px-6 font-medium text-right">Action</th>
@@ -447,6 +457,13 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                       </td>
                       <td className="py-3 px-4">
                         <RiskIndicator level={scan.riskLevel} />
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right font-mono font-bold tabular-nums ${
+                          getRiskVisualPalette(scan.riskLevel).textClass
+                        }`}
+                      >
+                        {calculateSafetyScore(scan.riskScore)}%
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-[#F2F6FC]">
                         {scan.riskScore}/100

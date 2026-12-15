@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Archive, ChevronDown, ChevronRight, Clock, Download, FileText, Trash2 } from 'lucide-react';
 import { RiskIndicator } from '../components/RiskIndicator';
 import type { TranslationBundle } from '../locales/translations';
+import { calculateSafetyScore, getRiskVisualPalette } from '../scanners/safetyScore';
 import {
   buildForensicsTimeline,
   downloadTimelinePdf,
@@ -144,6 +145,7 @@ export const SecurityArchiveView: React.FC<SecurityArchiveViewProps> = ({
           domain: s.domain,
           normalizedUrl: s.normalizedUrl,
           riskLevel: s.riskLevel,
+          safetyScore: `${calculateSafetyScore(s.riskScore)}%`,
           riskScore: s.riskScore,
           confidence: s.confidence,
           status: s.status,
@@ -154,6 +156,7 @@ export const SecurityArchiveView: React.FC<SecurityArchiveViewProps> = ({
           { key: 'domain', label: 'Domain' },
           { key: 'normalizedUrl', label: 'Normalized URL' },
           { key: 'riskLevel', label: 'Risk Level' },
+          { key: 'safetyScore', label: 'Safety %' },
           { key: 'riskScore', label: 'Risk Index' },
           { key: 'confidence', label: 'Confidence' },
           { key: 'status', label: 'Verdict Status' },
@@ -389,7 +392,9 @@ export const SecurityArchiveView: React.FC<SecurityArchiveViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-[#8CA1BC]/12 text-slate-500 dark:text-[#8CA1BC]">
                     <th className="py-3 px-6 font-medium">URL</th>
-                    <th className="py-3 px-4 font-medium">Risk</th>
+                    <th className="py-3 px-4 font-medium">Classification</th>
+                    <th className="py-3 px-4 font-medium text-right">Safety %</th>
+                    <th className="py-3 px-4 font-medium text-right">Risk %</th>
                     <th className="py-3 px-4 font-medium">Status</th>
                     <th className="py-3 px-4 font-medium">Source</th>
                     <th className="py-3 px-6 font-medium text-right">Timestamp</th>
@@ -405,6 +410,16 @@ export const SecurityArchiveView: React.FC<SecurityArchiveViewProps> = ({
                         </td>
                         <td className="py-3 px-4">
                           <RiskIndicator level={s.riskLevel} />
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono font-bold tabular-nums ${
+                            getRiskVisualPalette(s.riskLevel).textClass
+                          }`}
+                        >
+                          {calculateSafetyScore(s.riskScore)}%
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-[#F2F6FC]">
+                          {s.riskScore}/100
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-600 dark:text-[#8CA1BC]">{s.status}</td>
                         <td className="py-3 px-4 text-slate-500 dark:text-[#8CA1BC]">{s.detectionSource}</td>
@@ -436,7 +451,14 @@ export const SecurityArchiveView: React.FC<SecurityArchiveViewProps> = ({
                       {d.sha256 ? `SHA-256: ${d.sha256}` : 'No local hash'}
                     </div>
                   </div>
-                  <RiskIndicator level={d.riskLevel} />
+                  <div className="flex items-center gap-3 shrink-0">
+                    {typeof d.riskScore === 'number' && (
+                      <span className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-[#8CA1BC]">
+                        {calculateSafetyScore(d.riskScore)}% Safety · {d.riskScore}% Risk
+                      </span>
+                    )}
+                    <RiskIndicator level={d.riskLevel} />
+                  </div>
                 </div>
               ))
             )}

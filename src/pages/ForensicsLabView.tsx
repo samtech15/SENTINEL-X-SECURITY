@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Download, FileSearch, FileText, Globe, Lock } from 'lucide-react';
 import type { TranslationBundle } from '../locales/translations';
+import { calculateSafetyScore, getRiskVisualPalette } from '../scanners/safetyScore';
 import {
   downloadForensicPdf,
   generateForensicCsv,
@@ -147,8 +148,16 @@ export const ForensicsLabView: React.FC<ForensicsLabViewProps> = ({
                   <span aria-hidden="true">·</span>
                   <RiskIndicator level={active.scanResult.riskLevel} />
                   <span aria-hidden="true">·</span>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      getRiskVisualPalette(active.scanResult.riskLevel).textClass
+                    }`}
+                  >
+                    {calculateSafetyScore(active.scanResult.riskScore)}% Safety
+                  </span>
+                  <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums text-slate-500 dark:text-[#8CA1BC]">
-                    Confidence {active.scanResult.confidence}%
+                    Risk {active.scanResult.riskScore}/100 · Confidence {active.scanResult.confidence}%
                   </span>
                 </div>
                 <div className="font-mono text-sm text-slate-900 dark:text-[#F2F6FC] break-all">
