@@ -20,8 +20,10 @@ async function startServer(): Promise<void> {
     if (
       origin &&
       (origin.startsWith('chrome-extension://') ||
+        origin.startsWith('extension://') ||
         origin.startsWith('moz-extension://') ||
-        origin.startsWith('http://localhost:'))
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('http://127.0.0.1:'))
     ) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');

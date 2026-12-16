@@ -82,6 +82,8 @@ export function correlateThreatIntelligence(input: CorrelationInput): SecuritySc
       });
     }
     if (input.websiteSignals.brandImpersonationHint) {
+      const hint = input.websiteSignals.brandImpersonationHint;
+      const isSentence = hint.length > 32;
       websiteEvidence.push({
         id: `web-brand-${Date.now()}`,
         dedupeKey: `dom-brand-impersonation:${urlAnalysis.hostname}`,
@@ -90,8 +92,12 @@ export function correlateThreatIntelligence(input: CorrelationInput): SecuritySc
         category: 'phishing',
         severity: 'HIGH_RISK',
         confidence: 90,
-        title: `Credential form mimics protected brand (${input.websiteSignals.brandImpersonationHint})`,
-        evidence: `Page requests sensitive credentials while referencing "${input.websiteSignals.brandImpersonationHint}" on non-official domain "${urlAnalysis.domain || urlAnalysis.hostname}".`,
+        title: isSentence
+          ? 'Credential form mimics protected brand'
+          : `Credential form mimics protected brand (${hint})`,
+        evidence: isSentence
+          ? hint
+          : `Page requests sensitive credentials while referencing "${hint}" on non-official domain "${urlAnalysis.domain || urlAnalysis.hostname}".`,
         observedFact: `DOM credential form paired with brand mismatch.`,
         timestamp: now,
         providerStatus: 'ok',

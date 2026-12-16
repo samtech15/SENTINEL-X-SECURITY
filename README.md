@@ -42,16 +42,20 @@ SENTINEL X SECURITY is a privacy-first Chromium Manifest V3 browser extension an
 
 ---
 
-## Commands
+## Commands & Extension Installation
 
 ```bash
 npm install
-npm run dev              # Starts full-stack Express + Vite server on port 3000
-npm run test             # Runs automated Vitest suite
-npm run lint             # Runs TypeScript type-checking
-npm run build            # Builds web platform into dist/ (sourcemaps disabled)
-npm run build:extension  # Builds Manifest V3 extension into dist-extension/ (sourcemaps disabled)
+npm run dev               # Starts full-stack Express + Vite server on port 3000
+npm run test              # Runs automated Vitest suite
+npm run lint              # Runs TypeScript type-checking
+npm run build             # Builds web platform (dist/) and Manifest V3 extension (dist-extension/)
+npm run build:web         # Builds web platform only into dist/ (sourcemaps disabled)
+npm run build:extension   # Builds & verifies Manifest V3 extension into dist-extension/
+npm run verify:extension  # Validates dist-extension/manifest.json and all referenced extension assets
 ```
+
+To install the extension via **Load unpacked** in Chrome (`chrome://extensions`) or Microsoft Edge (`edge://extensions`), enable **Developer mode** and select the **`dist-extension/`** folder (not the repository root or `dist/`). See [`docs/INSTALLATION.md`](docs/INSTALLATION.md) for details.
 
 ---
 

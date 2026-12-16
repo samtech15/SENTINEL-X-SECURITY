@@ -25,6 +25,10 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const strayDistManifest = path.join(distDir, 'manifest.json');
+          if (fs.existsSync(strayDistManifest)) {
+            fs.rmSync(strayDistManifest);
+          }
         },
       },
     ],

@@ -29,10 +29,18 @@ const PRIVACY_CACHE_KEY = 'sentinelx_privacy';
 const DOWNLOAD_CACHE_KEY = 'sentinelx_downloads';
 const TRACKER_RULE_BASE_ID = 1001;
 
-// Deduplicate live backend scans per URL across rapid tab events (3 minute TTL)
+// Deduplicate live backend scans per URL across rapid tab events (3 minute TTL, bounded cache)
 const recentBackendScanByUrl = new Map<string, { scan: SecurityScanResult; ts: number }>();
 // Track inspected download IDs so onChanged updates instead of duplicating
 const inspectedDownloads = new Map<number, string>();
+
+function setCachedBackendScan(url: string, scan: SecurityScanResult): void {
+  if (recentBackendScanByUrl.size >= 200) {
+    const oldestKey = recentBackendScanByUrl.keys().next().value;
+    if (oldestKey) recentBackendScanByUrl.delete(oldestKey);
+  }
+  recentBackendScanByUrl.set(url, { scan, ts: Date.now() });
+}
 
 async function syncDeclarativeTrackerRules(): Promise<void> {
   if (!chrome.declarativeNetRequest?.updateDynamicRules) return;
@@ -257,7 +265,7 @@ async function evaluateTabUrl(
           enabledProviders: settings.enabledProviders,
           consentGranted: settings.externalThreatLookupsConsent || forceDeepRemote,
         });
-        recentBackendScanByUrl.set(url, { scan: investigation.scanResult, ts: Date.now() });
+        setCachedBackendScan(url, investigation.scanResult);
         externalProviders = toExternalProviderHits(investigation.scanResult);
         forensicSignals = {
           redirectChain: investigation.redirectChain,
@@ -276,7 +284,7 @@ async function evaluateTabUrl(
             consentGranted: settings.externalThreatLookupsConsent || forceDeepRemote,
             inspectWebsite: true,
           });
-          recentBackendScanByUrl.set(url, { scan: remoteScan, ts: Date.now() });
+          setCachedBackendScan(url, remoteScan);
           externalProviders = toExternalProviderHits(remoteScan);
         } catch {
           // Backend offline or target private — local correlation computes 100% unless indicators fire
@@ -293,7 +301,7 @@ async function evaluateTabUrl(
           consentGranted: settings.externalThreatLookupsConsent,
           inspectWebsite: false,
         });
-        recentBackendScanByUrl.set(url, { scan: remoteScan, ts: Date.now() });
+        setCachedBackendScan(url, remoteScan);
         externalProviders = toExternalProviderHits(remoteScan);
       } catch {
         // Backend offline or unreachable — local correlation continues cleanly without faking results
@@ -436,6 +444,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.sentinel_x_settings_v1) {
+    recentBackendScanByUrl.clear();
     void syncDeclarativeTrackerRules();
     void evaluateAllOpenTabsOnStartup();
   }

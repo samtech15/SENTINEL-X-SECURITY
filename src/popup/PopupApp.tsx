@@ -70,6 +70,8 @@ export const PopupApp: React.FC = () => {
     document.documentElement.lang = settings.language;
   }, [isAr, settings.language]);
 
+  const activeTabIdRef = React.useRef<number | undefined>(undefined);
+
   useEffect(() => {
     (async () => {
       const s = await loadSettings();
@@ -79,6 +81,7 @@ export const PopupApp: React.FC = () => {
         chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
           const tab = tabs[0];
           const tabUrl = tab?.url || '';
+          activeTabIdRef.current = tab?.id;
           setActiveTabId(tab?.id);
           if (tabUrl) setActiveUrl(tabUrl);
 
@@ -157,17 +160,24 @@ export const PopupApp: React.FC = () => {
         areaName: string
       ) => {
         if (areaName !== 'local') return;
-        if (changes.sentinelx_tab_scans?.newValue && activeTabId !== undefined) {
+        const currentTabId = activeTabIdRef.current;
+        if (changes.sentinelx_tab_scans?.newValue && currentTabId !== undefined) {
           const updatedMap = changes.sentinelx_tab_scans.newValue as Record<string, SecurityScanResult>;
-          const nextScan = updatedMap[String(activeTabId)];
+          const nextScan = updatedMap[String(currentTabId)];
           if (nextScan) setScanResult(nextScan);
+        }
+        if (changes.sentinel_x_settings_v1?.newValue) {
+          setSettings((prev) => ({
+            ...prev,
+            ...(changes.sentinel_x_settings_v1.newValue as Partial<SentinelSettings>),
+          }));
         }
       };
       chrome.storage.onChanged.addListener(listener);
       return () => chrome.storage.onChanged.removeListener(listener);
     }
     return undefined;
-  }, [activeTabId]);
+  }, []);
 
   const syncScanToTabBadge = (tabId: number | undefined, scan: SecurityScanResult) => {
     if (tabId === undefined || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;

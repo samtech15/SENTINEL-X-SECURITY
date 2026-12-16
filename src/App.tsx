@@ -18,6 +18,7 @@ import {
 import { ExtensionPopupPreview } from './components/ExtensionPopupPreview';
 import { GitHubIcon } from './components/GitHubIcon';
 import { SentinelLogo } from './components/SentinelLogo';
+import { correlateThreatIntelligence } from './intelligence/correlationEngine';
 import { TRANSLATIONS } from './locales/translations';
 import { ControlCenterView } from './pages/ControlCenterView';
 import { DeveloperGithubView } from './pages/DeveloperGithubView';
@@ -274,15 +275,26 @@ export default function App() {
         await appendAudit('EXTERNAL_API_SUBMISSION', `Submitted normalized URL to consented providers`, url);
       }
 
-      const scanResult = await apiScanUrl({
-        url,
-        sensitivity: settings.scanSensitivity,
-        whitelist: settings.whitelist,
-        blacklist: settings.blacklist,
-        enabledProviders: settings.enabledProviders,
-        consentGranted: settings.externalThreatLookupsConsent,
-        inspectWebsite,
-      });
+      let scanResult: SecurityScanResult;
+      try {
+        scanResult = await apiScanUrl({
+          url,
+          sensitivity: settings.scanSensitivity,
+          whitelist: settings.whitelist,
+          blacklist: settings.blacklist,
+          enabledProviders: settings.enabledProviders,
+          consentGranted: settings.externalThreatLookupsConsent,
+          inspectWebsite,
+        });
+      } catch {
+        scanResult = correlateThreatIntelligence({
+          targetUrl: url,
+          sensitivity: settings.scanSensitivity,
+          whitelist: settings.whitelist,
+          blacklist: settings.blacklist,
+          externalProviders: [],
+        });
+      }
 
       await putRecord('scan_history', scanResult as unknown as Record<string, unknown>);
       setScanHistory((prev) => [scanResult, ...prev]);
